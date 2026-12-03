@@ -3,14 +3,23 @@ using EvoDNA.Player;
 
 namespace EvoDNA.Interaction
 {
+    public enum HidingSpotType
+    {
+        UnderBedOrTable = 0, // Chui xuống gầm giường / gầm bàn mổ
+        InsideLocker = 1,    // Bước vào trong tủ Locker
+        InsideTube = 2       // Trốn vào trong buồng ống kính thí nghiệm
+    }
+
     public class HidingSpot : MonoBehaviour, IInteractable
     {
-        [Header("Hiding Spot Settings (Giường / Gầm Bàn / Tủ Locker)")]
-        [SerializeField] private string spotName = "Gầm Giường / Tủ";
-        [SerializeField] private bool isUnderBedOrTable = true;
+        [Header("Hiding Spot Settings (Giường / Tủ Locker / Ống Thí Nghiệm)")]
+        [SerializeField] private string spotName = "Gầm Giường";
+        [SerializeField] private HidingSpotType spotType = HidingSpotType.UnderBedOrTable;
         [SerializeField] private float transitionSpeed = 10f;
 
         private FirstPersonController currentHidingPlayer;
+        private Renderer spotRenderer;
+        private bool isCombinedLargeMesh;
         private Vector3 savedExitWorldPos;
         private Vector3 targetHideWorldPos;
         private Vector3 lastInteractHitPoint;
@@ -20,12 +29,14 @@ namespace EvoDNA.Interaction
 
         private void Awake()
         {
-            // Khắc phục triệt để lỗi Mesh gộp (Combined Mesh như SM_Couch_M_Mattress_0 trải dài qua nhiều phòng):
-            // Nếu gắn BoxCollider lên Mesh gộp, hình hộp BoxCollider sẽ bao trùm cả hành lang và xuyên qua tường.
-            // Bắt buộc xóa BoxCollider trên các Mesh gộp và thay bằng MeshCollider bám sát từng chiếc giường/tủ thực tế.
-            Renderer rend = GetComponent<Renderer>();
-            if (rend != null && (rend.bounds.extents.x > 30f || rend.bounds.extents.z > 30f))
+            FirstPersonController fp = FindFirstObjectByType<FirstPersonController>();
+            float worldScale = fp != null ? Mathf.Max(0.1f, fp.PlayerWorldScale) : 1f;
+            float maxSingleSpotExtent = 3.5f * worldScale;
+
+            spotRenderer = GetComponent<Renderer>();
+            if (spotRenderer != null && (spotRenderer.bounds.extents.x > maxSingleSpotExtent || spotRenderer.bounds.extents.z > maxSingleSpotExtent))
             {
+                isCombinedLargeMesh = true;
                 BoxCollider[] boxes = GetComponents<BoxCollider>();
                 for (int i = 0; i < boxes.Length; i++)
                 {
@@ -47,7 +58,13 @@ namespace EvoDNA.Interaction
         public void ConfigureSpot(string newName, bool underBedOrTable)
         {
             spotName = newName;
-            isUnderBedOrTable = underBedOrTable;
+            spotType = underBedOrTable ? HidingSpotType.UnderBedOrTable : HidingSpotType.InsideLocker;
+        }
+
+        public void ConfigureSpot(string newName, HidingSpotType type)
+        {
+            spotName = newName;
+            spotType = type;
         }
 
         public void SetInteractionHitPoint(Vector3 hitPoint)
@@ -59,8 +76,8 @@ namespace EvoDNA.Interaction
         public string GetInteractPrompt()
         {
             return currentHidingPlayer == null
-                ? $"[F] Ẩn nấp ({spotName})"
-                : $"[F] Chui ra khỏi {spotName}";
+                ? $"[F] Trốn vào {spotName}"
+                : $"[F] Ra khỏi {spotName}";
         }
 
         public void Interact(GameObject interactor)
@@ -77,51 +94,53 @@ namespace EvoDNA.Interaction
 
         private void EnterHiding(GameObject interactor)
         {
-            if (interactor == null)
-            {
-                return;
-            }
+            if (interactor == null) return;
 
             FirstPersonController fp = interactor.GetComponent<FirstPersonController>();
-            if (fp == null)
-            {
-                return;
-            }
+            if (fp == null) return;
 
             savedExitWorldPos = fp.transform.position;
-            float scale = Mathf.Max(1f, fp.transform.localScale.y);
+            float scale = Mathf.Max(0.1f, fp.transform.localScale.y);
 
-            // Tính vị trí ẩn nấp ngay tại chiếc giường / tủ trước mặt người chơi (dựa trên điểm tia nhìn chạm vào),
-            // tuyệt đối KHÔNG dùng Renderer.bounds.center vì các giường trong FBX bị gộp chung 1 Mesh giữa nhiều phòng!
-            Vector3 refPoint = hasValidHitPoint
-                ? lastInteractHitPoint
-                : (savedExitWorldPos + fp.transform.forward * (0.85f * scale));
-
-            Vector3 horizontalOffset = refPoint - savedExitWorldPos;
-            horizontalOffset.y = 0f;
-            float maxStep = 1.15f * scale;
-            if (horizontalOffset.magnitude > maxStep)
+            if (spotType == HidingSpotType.InsideTube && spotRenderer != null && !isCombinedLargeMesh)
             {
-                horizontalOffset = horizontalOffset.normalized * maxStep;
-            }
-
-            if (isUnderBedOrTable)
-            {
-                // Chui xuống ngay dưới gầm chiếc giường / bàn trước mặt
-                targetHideWorldPos = new Vector3(
-                    savedExitWorldPos.x + horizontalOffset.x * 0.75f,
-                    savedExitWorldPos.y - (1.15f * scale),
-                    savedExitWorldPos.z + horizontalOffset.z * 0.75f
-                );
+                // Đứng gọn ngay bên trong tâm buồng ống thí nghiệm kính xanh
+                Bounds b = spotRenderer.bounds;
+                targetHideWorldPos = new Vector3(b.center.x, savedExitWorldPos.y, b.center.z);
             }
             else
             {
-                // Bước vào trong chiếc tủ Locker ngay trước mặt
-                targetHideWorldPos = new Vector3(
-                    savedExitWorldPos.x + horizontalOffset.x * 0.65f,
-                    savedExitWorldPos.y,
-                    savedExitWorldPos.z + horizontalOffset.z * 0.65f
-                );
+                // Tính vị trí ẩn nấp ngay tại điểm người chơi đang nhìn (an toàn cả với Mesh gộp nhiều phòng)
+                Vector3 refPoint = hasValidHitPoint
+                    ? lastInteractHitPoint
+                    : (savedExitWorldPos + fp.transform.forward * (0.85f * scale));
+
+                Vector3 horizontalOffset = refPoint - savedExitWorldPos;
+                horizontalOffset.y = 0f;
+                float maxStep = 1.15f * scale;
+                if (horizontalOffset.magnitude > maxStep)
+                {
+                    horizontalOffset = horizontalOffset.normalized * maxStep;
+                }
+
+                if (spotType == HidingSpotType.UnderBedOrTable)
+                {
+                    // Chui xuống ngay dưới gầm giường / bàn mổ trước mặt
+                    targetHideWorldPos = new Vector3(
+                        savedExitWorldPos.x + horizontalOffset.x * 0.75f,
+                        savedExitWorldPos.y - (1.05f * scale),
+                        savedExitWorldPos.z + horizontalOffset.z * 0.75f
+                    );
+                }
+                else
+                {
+                    // Bước vào trong tủ Locker ngay trước mặt
+                    targetHideWorldPos = new Vector3(
+                        savedExitWorldPos.x + horizontalOffset.x * 0.65f,
+                        savedExitWorldPos.y,
+                        savedExitWorldPos.z + horizontalOffset.z * 0.65f
+                    );
+                }
             }
 
             fp.SetHiddenState(true, true);
@@ -130,10 +149,7 @@ namespace EvoDNA.Interaction
 
         public void ExitHiding()
         {
-            if (currentHidingPlayer == null)
-            {
-                return;
-            }
+            if (currentHidingPlayer == null) return;
 
             currentHidingPlayer.transform.position = savedExitWorldPos;
             currentHidingPlayer.SetHiddenState(false, false);

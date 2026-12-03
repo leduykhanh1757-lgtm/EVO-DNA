@@ -8,6 +8,9 @@ namespace EvoDNA.Combat
 {
     public class KnifeWeapon : MonoBehaviour
     {
+        [Header("Unlock State (Phải nhặt trong phòng mới dùng được)")]
+        [SerializeField] private bool hasKnife = false;
+
         [Header("Knife Rules (GDD: E to Draw, LMB to Stab, Max 3 Stabs Durability)")]
         [SerializeField] private int maxDurability = 3;
         [SerializeField] private int currentDurability = 3;
@@ -30,7 +33,8 @@ namespace EvoDNA.Combat
         private float lastStabTime;
         private float stabAnimThrust;
 
-        public bool IsKnifeEquipped => isKnifeEquipped && currentDurability > 0;
+        public bool HasKnife => hasKnife;
+        public bool IsKnifeEquipped => hasKnife && isKnifeEquipped && currentDurability > 0;
         public int CurrentDurability => currentDurability;
         public int MaxDurability => maxDurability;
 
@@ -95,7 +99,7 @@ namespace EvoDNA.Combat
 
         public void SetEquipped(bool equippedState)
         {
-            isKnifeEquipped = equippedState && currentDurability > 0;
+            isKnifeEquipped = hasKnife && equippedState && currentDurability > 0;
 
             if (knifeInstance != null)
             {
@@ -120,6 +124,7 @@ namespace EvoDNA.Combat
             }
 
             if (DoorController.IsPasscodePopupOpen ||
+                GameHUDManager.IsAnyOverlayPopupOpen ||
                 (interactionRaycast != null && (interactionRaycast.IsCarryingProp || interactionRaycast.IsPlayerHiding)))
             {
                 return;
@@ -128,6 +133,12 @@ namespace EvoDNA.Combat
             // Phím E: Rút / Cất dao
             if (kb.eKey.wasPressedThisFrame)
             {
+                if (!hasKnife)
+                {
+                    GameHUDManager.Instance.ShowNotification("Bạn chưa có Dao! Hãy tìm và nhặt Dao trong phòng.", 2.0f);
+                    return;
+                }
+
                 if (currentDurability > 0)
                 {
                     SetEquipped(!isKnifeEquipped);
@@ -167,6 +178,13 @@ namespace EvoDNA.Combat
 
             if (Physics.SphereCast(ray, 0.35f * scale, out RaycastHit hit, stabRange * scale, ~0, QueryTriggerInteraction.Ignore))
             {
+                FuseBoxController fuseBox = hit.collider.GetComponentInParent<FuseBoxController>();
+                if (fuseBox != null)
+                {
+                    fuseBox.TriggerBreakByWeapon("Dao Sinh Tồn");
+                    return;
+                }
+
                 MonsterAI monster = hit.collider.GetComponentInParent<MonsterAI>();
                 if (monster != null && !monster.IsDead)
                 {
@@ -217,9 +235,10 @@ namespace EvoDNA.Combat
 
         public void PickupNewKnife()
         {
+            hasKnife = true;
             currentDurability = maxDurability;
             SetEquipped(true);
-            GameHUDManager.Instance.ShowNotification($"Đã nhặt Dao mới! (Độ bền {currentDurability}/{maxDurability})");
+            GameHUDManager.Instance.ShowNotification($"Đã nhặt Dao Sinh Tồn! Bấm [E] Rút/Cất  (Độ bền {currentDurability}/{maxDurability})", 2.4f);
         }
     }
 }

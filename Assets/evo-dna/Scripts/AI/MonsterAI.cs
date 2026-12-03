@@ -78,6 +78,9 @@ namespace EvoDNA.AI
         private MonsterState currentState = MonsterState.Patrol;
         private Vector3 spawnOrigin;
         private Vector3 targetDestination;
+        private Vector3 lastIssuedNavDestination;
+        private float repathTimer;
+        private bool hasIssuedDestination;
         private Vector3 previousPatrolPoint;
         private Vector3 lastProgressCheckPos;
         private float progressCheckTimer;
@@ -89,6 +92,8 @@ namespace EvoDNA.AI
         private bool isPlayerHidden;
         private bool isDnaAbsorbed;
         private bool isRevealedByUV;
+        private float deadFloorY;
+        private bool hasDeadFloorY;
 
         public bool IsDead => currentState == MonsterState.Dead;
 
@@ -118,6 +123,31 @@ namespace EvoDNA.AI
 
         private static NavMeshDataInstance runtimeNavMeshInstance;
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticNavState()
+        {
+            runtimeNavMeshInstance = default;
+        }
+
+        private static GameObject FindActiveMapRoot()
+        {
+            GameObject map = GameObject.Find("Demo_moitruong_0212");
+            if (map != null) return map;
+
+            Unity.AI.Navigation.NavMeshSurface surface = FindFirstObjectByType<Unity.AI.Navigation.NavMeshSurface>();
+            if (surface != null) return surface.gameObject;
+
+            GameObject[] roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                if (roots[i] != null && roots[i].name.StartsWith("Demo_moitruong", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    return roots[i];
+                }
+            }
+            return null;
+        }
+
         private void Start()
         {
             FirstPersonController player = FindFirstObjectByType<FirstPersonController>();
@@ -127,16 +157,15 @@ namespace EvoDNA.AI
                 playerHealth = player.GetComponent<PlayerHealth>();
             }
 
-            float scale = Mathf.Max(1f, transform.localScale.y);
+            float scale = Mathf.Max(0.5f, transform.localScale.y);
             InitializeNavMeshAndAgent(scale);
             DiscoverWalkableWaypointsAcrossMap(scale);
 
-            // Nếu NavMesh cũ trong Scene bị nghẽn ở cửa phòng (quái đứng trong phòng mà có ít hơn 5 điểm xa > 10m nối thông),
-            // tự động dựng lại NavMesh chuẩn bán kính nhỏ (0.14 * scale) để thông toàn bộ cửa phòng với hành lang!
-            if (CountDistantReachableWaypoints(scale) < 5)
+            // Chỉ tự dựng NavMesh runtime dự phòng khi Scene CHƯA được Bake NavMeshSurface sẵn
+            if (navAgent != null && !navAgent.isOnNavMesh)
             {
                 BuildRuntimeNavMeshForMap(scale);
-                if (navAgent != null && NavMesh.SamplePosition(transform.position, out NavMeshHit reHit, 12f * scale, NavMesh.AllAreas))
+                if (NavMesh.SamplePosition(transform.position, out NavMeshHit reHit, 8f * scale, NavMesh.AllAreas))
                 {
                     navAgent.Warp(reHit.position);
                 }
@@ -165,12 +194,12 @@ namespace EvoDNA.AI
         private void DiscoverWalkableWaypointsAcrossMap(float scale)
         {
             discoveredWaypoints.Clear();
-            GameObject mapRoot = GameObject.Find("Demo_moitruong_Tang1_1211");
+            GameObject mapRoot = FindActiveMapRoot();
             Bounds scanBounds = new Bounds(spawnOrigin, new Vector3(45f * scale, 6f * scale, 45f * scale));
 
             if (mapRoot != null)
             {
-                Renderer[] rends = mapRoot.GetComponentsInChildren<Renderer>();
+                Renderer[] rends = mapRoot.GetComponentsInChildren<Renderer>(false);
                 if (rends.Length > 0)
                 {
                     scanBounds = rends[0].bounds;
@@ -181,9 +210,9 @@ namespace EvoDNA.AI
                 }
             }
 
-            float step = 5.5f * scale;
+            float step = 3.6f * scale;
             float baseY = transform.position.y;
-            float minClearanceFromWall = 0.75f * scale;
+            float minClearanceFromWall = 0.45f * scale;
 
             for (float x = scanBounds.min.x + step * 0.5f; x <= scanBounds.max.x - step * 0.5f; x += step)
             {
@@ -224,8 +253,8 @@ namespace EvoDNA.AI
 
         private void InitializeNavMeshAndAgent(float scale)
         {
-            // Nếu Scene chưa có dữ liệu NavMesh được Bake sẵn, tự động dựng nhanh NavMesh chuẩn tỉ lệ 20x (~0.15s)
-            if (!NavMesh.SamplePosition(transform.position, out _, 15f * scale, NavMesh.AllAreas))
+            // Nếu Scene chưa có dữ liệu NavMesh được Bake sẵn, tự động dựng nhanh NavMesh dự phòng
+            if (!NavMesh.SamplePosition(transform.position, out _, 8f * scale, NavMesh.AllAreas))
             {
                 BuildRuntimeNavMeshForMap(scale);
             }
@@ -240,29 +269,55 @@ namespace EvoDNA.AI
             }
 
             navAgent.agentTypeID = 0;
-            navAgent.radius = 0.15f;
-            navAgent.height = 1.6f;
+            navAgent.radius = 0.26f;
+            navAgent.height = 1.8f;
             navAgent.baseOffset = 0f;
             navAgent.angularSpeed = 360f;
-            navAgent.acceleration = 55f * scale;
+            navAgent.acceleration = 28f * scale;
             navAgent.stoppingDistance = 0.85f * scale;
             navAgent.autoBraking = true;
             navAgent.obstacleAvoidanceType = ObstacleAvoidanceType.HighQualityObstacleAvoidance;
 
-            // Tắt updatePosition/updateRotation tự động để đồng bộ mượt với hệ thống chống lún chân AlignFeetToFloor
-            navAgent.updatePosition = false;
+            // Để NavMeshAgent trực tiếp dẫn hướng & di chuyển theo đúng lưới NavMesh đã Bake (mượt qua cửa, hành lang, cầu thang)
+            navAgent.updatePosition = true;
             navAgent.updateRotation = false;
             navAgent.enabled = true;
 
-            if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 12f * scale, NavMesh.AllAreas))
+            if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 8f * scale, NavMesh.AllAreas))
             {
                 navAgent.Warp(hit.position);
             }
         }
 
+        private void SetAgentDestination(Vector3 dest, bool forceRepath = false)
+        {
+            targetDestination = dest;
+            if (navAgent == null || !navAgent.isActiveAndEnabled || !navAgent.isOnNavMesh)
+            {
+                return;
+            }
+
+            if (!forceRepath && hasIssuedDestination && (dest - lastIssuedNavDestination).sqrMagnitude < 0.09f)
+            {
+                return;
+            }
+
+            Vector3 navDest = dest;
+            if (NavMesh.SamplePosition(dest, out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
+            {
+                navDest = hit.position;
+            }
+
+            navAgent.isStopped = false;
+            navAgent.SetDestination(navDest);
+            lastIssuedNavDestination = dest;
+            hasIssuedDestination = true;
+            repathTimer = 0f;
+        }
+
         public static void BuildRuntimeNavMeshForMap(float scale)
         {
-            GameObject mapRoot = GameObject.Find("Demo_moitruong_Tang1_1211");
+            GameObject mapRoot = FindActiveMapRoot();
             Transform collectRoot = mapRoot != null ? mapRoot.transform : null;
 
             // Tạm ẩn Collider của Cửa và Đồ vật kéo đẩy trong 1 tích tắc khi lấy mẫu mặt sàn tĩnh
@@ -386,7 +441,11 @@ namespace EvoDNA.AI
 
             if (CanSeePlayer(scale))
             {
-                currentState = MonsterState.Chase;
+                if (currentState != MonsterState.Chase && currentState != MonsterState.Attack)
+                {
+                    currentState = MonsterState.Chase;
+                    SetAgentDestination(playerTransform.position, forceRepath: true);
+                }
             }
 
             switch (currentState)
@@ -409,16 +468,29 @@ namespace EvoDNA.AI
         private void LateUpdate()
         {
             float scale = Mathf.Max(0.1f, transform.localScale.y);
+
+            // Khi đã chết: luôn ép đáy thực tế của xác quái nằm áp sát mặt sàn (chống bay lơ lửng khi phát clip Mutant Dying)
+            if (currentState == MonsterState.Dead)
+            {
+                AlignDeadCorpseToFloor(scale);
+                return;
+            }
+
+            // Khi NavMeshAgent đang chủ động lái vị trí trên mặt lưới Bake chuẩn, không kéo giật transform.position theo chân nữa
+            if (navAgent != null && navAgent.isActiveAndEnabled && navAgent.isOnNavMesh && navAgent.updatePosition)
+            {
+                return;
+            }
+
             AlignFeetToFloor(scale);
         }
 
-        private void AlignFeetToFloor(float scale)
+        private bool TrySampleFloorY(Vector3 worldPos, float scale, out float floorY)
         {
-            // Bắn tia từ ngực quái vật xuống dưới để tìm đúng mặt sàn
-            Vector3 rayOrigin = transform.position + Vector3.up * (1.2f * scale);
-            int hitCount = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, groundHits, 4.0f * scale);
+            Vector3 rayOrigin = worldPos + Vector3.up * (1.2f * scale);
+            int hitCount = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, groundHits, 4.5f * scale, ~0, QueryTriggerInteraction.Ignore);
 
-            float groundY = float.MinValue;
+            floorY = float.MinValue;
             for (int i = 0; i < hitCount; i++)
             {
                 Collider c = groundHits[i].collider;
@@ -426,17 +498,62 @@ namespace EvoDNA.AI
                 {
                     continue;
                 }
-                if (playerTransform != null && c.transform.IsChildOf(playerTransform))
+                if (playerTransform != null && (c.transform == playerTransform || c.transform.IsChildOf(playerTransform)))
                 {
                     continue;
                 }
-                if (groundHits[i].point.y > groundY)
+                if (groundHits[i].normal.y < 0.65f)
                 {
-                    groundY = groundHits[i].point.y;
+                    continue;
+                }
+                if (groundHits[i].point.y > floorY)
+                {
+                    floorY = groundHits[i].point.y;
                 }
             }
 
-            if (groundY == float.MinValue)
+            return floorY > float.MinValue;
+        }
+
+        private void AlignDeadCorpseToFloor(float scale)
+        {
+            if (!hasDeadFloorY)
+            {
+                hasDeadFloorY = TrySampleFloorY(transform.position, scale, out deadFloorY);
+                if (!hasDeadFloorY) return;
+            }
+
+            float lowestMeshY = float.MaxValue;
+            if (meshRenderers != null)
+            {
+                for (int i = 0; i < meshRenderers.Length; i++)
+                {
+                    Renderer r = meshRenderers[i];
+                    if (r == null || !r.enabled) continue;
+                    if (r.bounds.min.y < lowestMeshY)
+                    {
+                        lowestMeshY = r.bounds.min.y;
+                    }
+                }
+            }
+
+            Vector3 pos = transform.position;
+            if (lowestMeshY < float.MaxValue)
+            {
+                float targetBottomY = deadFloorY + 0.01f;
+                float deltaY = targetBottomY - lowestMeshY;
+                pos.y += deltaY;
+            }
+            else
+            {
+                pos.y = deadFloorY;
+            }
+            transform.position = pos;
+        }
+
+        private void AlignFeetToFloor(float scale)
+        {
+            if (!TrySampleFloorY(transform.position, scale, out float groundY))
             {
                 return;
             }
@@ -508,23 +625,39 @@ namespace EvoDNA.AI
 
         private bool HasReachedOrBlockedOnPath(float scale, float fallbackThreshold)
         {
+            Vector3 flatDiff = targetDestination - transform.position;
+            flatDiff.y = 0f;
+            if (flatDiff.sqrMagnitude <= fallbackThreshold * fallbackThreshold)
+            {
+                return true;
+            }
+
             if (navAgent != null && navAgent.isActiveAndEnabled && navAgent.isOnNavMesh)
             {
-                if (!navAgent.pathPending && navAgent.remainingDistance <= navAgent.stoppingDistance + (0.35f * scale))
+                if (!hasIssuedDestination)
+                {
+                    return false;
+                }
+
+                if (navAgent.pathPending)
+                {
+                    return false;
+                }
+
+                if (navAgent.hasPath && navAgent.remainingDistance <= navAgent.stoppingDistance + (0.35f * scale))
                 {
                     return true;
                 }
-                if (!navAgent.pathPending &&
+
+                if (navAgent.hasPath &&
                     (navAgent.pathStatus == NavMeshPathStatus.PathInvalid || navAgent.pathStatus == NavMeshPathStatus.PathPartial) &&
-                    navAgent.remainingDistance <= 2.2f * scale)
+                    navAgent.remainingDistance <= 1.2f * scale)
                 {
                     return true;
                 }
             }
 
-            Vector3 flatDiff = targetDestination - transform.position;
-            flatDiff.y = 0f;
-            return flatDiff.sqrMagnitude <= fallbackThreshold * fallbackThreshold;
+            return false;
         }
 
         private void UpdateChase(float scale)
@@ -619,6 +752,7 @@ namespace EvoDNA.AI
         private void PerformAttack(bool isJumpAttack)
         {
             lastAttackTime = Time.time;
+            if (animator != null) animator.speed = 1f;
             animator.SetTrigger(isJumpAttack ? JumpAttackHash : SwipeAttackHash);
 
             if (playerHealth != null && !isPlayerHidden)
@@ -629,71 +763,84 @@ namespace EvoDNA.AI
 
         private void MoveTowards(Vector3 destination, float worldSpeed, float scale, float normalizedAnimSpeed)
         {
-            Vector3 desiredMoveDir = Vector3.zero;
+            if (animator != null) animator.speed = 1f;
 
+            // 1. Đường đi chính bằng NavMeshAgent (mượt, không kẹt chỗ, tự rẽ qua cửa và hành lang)
             if (navAgent != null && navAgent.isActiveAndEnabled && navAgent.isOnNavMesh)
             {
-                navAgent.isStopped = false;
                 navAgent.speed = worldSpeed;
-                navAgent.SetDestination(destination);
+                navAgent.isStopped = false;
 
-                // Chỉ dùng hướng dẫn của NavMeshAgent khi đường đi tới đích thực sự thông suốt (PathComplete)
-                // hoặc còn đoạn đường dài hợp lệ. Nếu NavMesh bị ngắt cục bộ tại bậu cửa (PathPartial),
-                // cho phép quái dùng cảm biến tia 3 hướng đi thẳng qua khung cửa mở ra ngoài hành lang!
-                if (!navAgent.pathPending && navAgent.pathStatus == NavMeshPathStatus.PathComplete)
+                repathTimer += Time.deltaTime;
+                if (!hasIssuedDestination || (repathTimer >= 0.25f && (destination - lastIssuedNavDestination).sqrMagnitude > 0.16f))
                 {
-                    if (navAgent.remainingDistance <= navAgent.stoppingDistance + (0.25f * scale))
-                    {
-                        animator.SetFloat(SpeedHash, 0f);
-                        navAgent.nextPosition = transform.position;
-                        stuckTimer = 0f;
-                        return;
-                    }
+                    SetAgentDestination(destination);
+                }
 
-                    Vector3 toSteering = navAgent.steeringTarget - transform.position;
-                    toSteering.y = 0f;
-                    if (toSteering.sqrMagnitude > 0.01f)
+                Vector3 moveVel = navAgent.velocity;
+                moveVel.y = 0f;
+                Vector3 lookDir = moveVel.sqrMagnitude > 0.04f
+                    ? moveVel.normalized
+                    : (navAgent.steeringTarget - transform.position);
+                lookDir.y = 0f;
+
+                if (lookDir.sqrMagnitude > 0.002f)
+                {
+                    transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(lookDir.normalized), Time.deltaTime * 9f);
+                }
+
+                bool isActuallyMoving = moveVel.sqrMagnitude > 0.03f || navAgent.pathPending;
+                animator.SetFloat(SpeedHash, isActuallyMoving ? normalizedAnimSpeed : 0f);
+                if (animator != null)
+                {
+                    animator.speed = isActuallyMoving ? 1f : 0.12f;
+                }
+
+                // Kiểm tra chống kẹt (Anti-Stuck): nếu quá 1.8 giây không nhích nổi 0.15m -> đổi điểm tuần tra khác
+                progressCheckTimer += Time.deltaTime;
+                if (progressCheckTimer >= 0.45f)
+                {
+                    Vector3 moved = transform.position - lastProgressCheckPos;
+                    moved.y = 0f;
+                    if (moved.magnitude < 0.12f * scale)
                     {
-                        desiredMoveDir = toSteering.normalized;
+                        stuckTimer += progressCheckTimer;
+                        if (stuckTimer >= 1.8f)
+                        {
+                            stuckTimer = 0f;
+                            if (currentState == MonsterState.Patrol || currentState == MonsterState.Investigate)
+                            {
+                                currentState = MonsterState.Patrol;
+                                PickNextPatrolPoint();
+                            }
+                        }
                     }
                     else
                     {
-                        Vector3 vel = navAgent.desiredVelocity;
-                        vel.y = 0f;
-                        if (vel.sqrMagnitude > 0.01f)
-                        {
-                            desiredMoveDir = vel.normalized;
-                        }
+                        stuckTimer = 0f;
                     }
-                }
-            }
 
-            if (desiredMoveDir.sqrMagnitude <= 0.001f)
-            {
-                Vector3 dir = destination - transform.position;
-                dir.y = 0f;
-                if (dir.sqrMagnitude > 0.01f)
-                {
-                    desiredMoveDir = dir.normalized;
+                    lastProgressCheckPos = transform.position;
+                    progressCheckTimer = 0f;
                 }
-            }
-
-            if (desiredMoveDir.sqrMagnitude <= 0.001f)
-            {
-                animator.SetFloat(SpeedHash, 0f);
                 return;
             }
 
-            // Kết hợp Cảm biến 3 tia (Trước - Trái 42° - Phải 42°) để ôm cua mượt qua khung cửa và không bao giờ đâm đầu vào tường
+            // 2. Dự phòng nếu chưa đứng trên NavMesh: dùng tia cảm biến 3 hướng di chuyển thủ công
+            Vector3 desiredMoveDir = destination - transform.position;
+            desiredMoveDir.y = 0f;
+            if (desiredMoveDir.sqrMagnitude <= 0.01f)
+            {
+                StopMovement();
+                return;
+            }
+            desiredMoveDir.Normalize();
+
             Vector3 steeredDir = SteerWithWhiskerSensors(desiredMoveDir, worldSpeed, scale, out bool hardBlocked);
             if (hardBlocked)
             {
-                animator.SetFloat(SpeedHash, 0f);
-                if (currentState == MonsterState.Patrol)
-                {
-                    PickNextPatrolPoint();
-                }
-                else if (currentState == MonsterState.Investigate)
+                StopMovement();
+                if (currentState == MonsterState.Patrol || currentState == MonsterState.Investigate)
                 {
                     currentState = MonsterState.Patrol;
                     PickNextPatrolPoint();
@@ -704,46 +851,6 @@ namespace EvoDNA.AI
             animator.SetFloat(SpeedHash, normalizedAnimSpeed);
             transform.position += steeredDir * (worldSpeed * Time.deltaTime);
             transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(steeredDir), Time.deltaTime * 8f);
-
-            if (navAgent != null && navAgent.isActiveAndEnabled)
-            {
-                if (navAgent.isOnNavMesh)
-                {
-                    navAgent.nextPosition = transform.position;
-                }
-                else if (NavMesh.SamplePosition(transform.position, out NavMeshHit reWarpHit, 4f * scale, NavMesh.AllAreas))
-                {
-                    navAgent.Warp(reWarpHit.position);
-                }
-            }
-
-            // Bộ phát hiện kẹt tường (Anti-Stuck): Nếu sau 0.9s đang đi mà quái bị vướng góc tường không nhích được -> lập tức đổi hướng tuần tra khác
-            progressCheckTimer += Time.deltaTime;
-            if (progressCheckTimer >= 0.3f)
-            {
-                Vector3 moved = transform.position - lastProgressCheckPos;
-                moved.y = 0f;
-                if (moved.magnitude < 0.18f * scale * progressCheckTimer)
-                {
-                    stuckTimer += progressCheckTimer;
-                    if (stuckTimer >= 0.9f)
-                    {
-                        stuckTimer = 0f;
-                        if (currentState == MonsterState.Patrol || currentState == MonsterState.Investigate)
-                        {
-                            currentState = MonsterState.Patrol;
-                            PickNextPatrolPoint();
-                        }
-                    }
-                }
-                else
-                {
-                    stuckTimer = 0f;
-                }
-
-                lastProgressCheckPos = transform.position;
-                progressCheckTimer = 0f;
-            }
         }
 
         private Vector3 SteerWithWhiskerSensors(Vector3 moveDir, float worldSpeed, float scale, out bool hardBlocked)
@@ -847,7 +954,15 @@ namespace EvoDNA.AI
 
         private void StopMovement()
         {
-            animator.SetFloat(SpeedHash, 0f);
+            if (animator != null)
+            {
+                animator.SetFloat(SpeedHash, 0f);
+                // ParasiteMonsterController dùng Mutant Walking làm trạng thái mặc định, giảm tốc độ animation khi đứng nghỉ để không bị đi tại chỗ
+                if (currentState != MonsterState.Attack && currentState != MonsterState.Dead)
+                {
+                    animator.speed = 0.08f;
+                }
+            }
             if (navAgent != null && navAgent.isActiveAndEnabled && navAgent.isOnNavMesh)
             {
                 navAgent.isStopped = true;
@@ -864,49 +979,68 @@ namespace EvoDNA.AI
                 if (pt != null)
                 {
                     previousPatrolPoint = targetDestination;
-                    targetDestination = pt.position;
+                    SetAgentDestination(pt.position, forceRepath: true);
                     return;
                 }
             }
 
             float scale = Mathf.Max(0.1f, transform.localScale.y);
-            float longRangeDistSqr = (11.0f * scale) * (11.0f * scale);
+            float longRangeDistSqr = (9.0f * scale) * (9.0f * scale);
 
-            // 1. Ưu tiên số 1: Chọn điểm tuần tra ở XA (> 11m) sang các phòng khác / dọc hành lang có đường đi thông suốt (PathComplete)
-            //    để quái luôn tự đi ra khỏi phòng hiện tại và tuần tra rộng khắp bản đồ!
+            // 1. Ưu tiên chọn điểm tuần tra ở xa (> 9m) rồi dự phòng (> 4m) có đường NavMesh thông suốt (PathComplete)
             if (discoveredWaypoints.Count > 0)
             {
                 int count = discoveredWaypoints.Count;
                 int startIdx = Random.Range(0, count);
 
-                for (int i = 0; i < count; i++)
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    Vector3 candidate = discoveredWaypoints[(startIdx + i) % count];
-                    Vector3 diffFromCurrent = candidate - transform.position;
-                    diffFromCurrent.y = 0f;
-                    if (diffFromCurrent.sqrMagnitude < longRangeDistSqr)
-                    {
-                        continue;
-                    }
+                    float minDistSqr = pass == 0 ? longRangeDistSqr : (3.5f * scale) * (3.5f * scale);
+                    float minPrevSqr = pass == 0 ? (4.5f * scale) * (4.5f * scale) : (2.0f * scale) * (2.0f * scale);
 
-                    Vector3 diffFromPrev = candidate - previousPatrolPoint;
-                    diffFromPrev.y = 0f;
-                    if (diffFromPrev.sqrMagnitude < (6.0f * scale) * (6.0f * scale))
+                    for (int i = 0; i < count; i++)
                     {
-                        continue;
-                    }
+                        Vector3 candidate = discoveredWaypoints[(startIdx + i) % count];
+                        Vector3 diffFromCurrent = candidate - transform.position;
+                        diffFromCurrent.y = 0f;
+                        if (diffFromCurrent.sqrMagnitude < minDistSqr)
+                        {
+                            continue;
+                        }
 
-                    if (IsPointReachableWithCompletePath(candidate))
-                    {
-                        previousPatrolPoint = targetDestination;
-                        targetDestination = candidate;
-                        return;
+                        Vector3 diffFromPrev = candidate - previousPatrolPoint;
+                        diffFromPrev.y = 0f;
+                        if (diffFromPrev.sqrMagnitude < minPrevSqr)
+                        {
+                            continue;
+                        }
+
+                        if (IsPointReachableWithCompletePath(candidate))
+                        {
+                            previousPatrolPoint = targetDestination;
+                            SetAgentDestination(candidate, forceRepath: true);
+                            return;
+                        }
                     }
                 }
             }
 
-            // 2. Nếu bạn đặt quái ở trong một phòng nhỏ mà chưa thấy điểm xa trên NavMesh:
-            //    Quét 16 tia Radar 360 độ (tầm xa 32m) để tìm đúng Khe Cửa Mở / Lối Hành Lang dài nhất dẫn ra khỏi phòng!
+            // 2. Dự phòng: Lấy mẫu điểm ngẫu nhiên ngay trên NavMesh xung quanh quái (bán kính 5m - 14m)
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                Vector2 rnd = Random.insideUnitCircle.normalized * Random.Range(5f * scale, 14f * scale);
+                Vector3 probe = transform.position + new Vector3(rnd.x, 0f, rnd.y);
+                if (NavMesh.SamplePosition(probe, out NavMeshHit navHit, 3f * scale, NavMesh.AllAreas) &&
+                    Mathf.Abs(navHit.position.y - transform.position.y) < 1.5f * scale &&
+                    IsPointReachableWithCompletePath(navHit.position))
+                {
+                    previousPatrolPoint = targetDestination;
+                    SetAgentDestination(navHit.position, forceRepath: true);
+                    return;
+                }
+            }
+
+            // 3. Dự phòng cuối: Quét 16 tia Radar tìm lối thông thoáng
             Vector3 castOrigin = transform.position + Vector3.up * (0.95f * scale);
             float bestScore = -1f;
             Vector3 bestExitPoint = transform.position + transform.forward * (6f * scale);
@@ -919,7 +1053,6 @@ namespace EvoDNA.AI
                 Vector3 testDir = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
                 CheckObstacleInDirection(castOrigin, 0.28f * scale, testDir, 32f * scale, out _, out float clearDist);
 
-                // Ưu tiên hướng có khoảng trống dài nhất (xuyên qua cửa mở ra hành lang) và hạn chế đi ngược lại chỗ vừa đứng
                 float score = clearDist;
                 if (dirToPrev.sqrMagnitude > 1f && Vector3.Dot(testDir, dirToPrev.normalized) > 0.65f)
                 {
@@ -940,7 +1073,7 @@ namespace EvoDNA.AI
             }
 
             previousPatrolPoint = targetDestination;
-            targetDestination = bestExitPoint;
+            SetAgentDestination(bestExitPoint, forceRepath: true);
         }
 
         private bool IsPointReachableWithCompletePath(Vector3 targetPt)
@@ -1036,9 +1169,9 @@ namespace EvoDNA.AI
             float effectiveRadius = noiseRadius * hearingMultiplier;
             if ((noisePos - transform.position).sqrMagnitude <= effectiveRadius * effectiveRadius)
             {
-                targetDestination = noisePos;
                 stateTimer = 0f;
                 currentState = MonsterState.Investigate;
+                SetAgentDestination(noisePos, forceRepath: true);
             }
         }
 
@@ -1111,6 +1244,36 @@ namespace EvoDNA.AI
         {
             currentState = MonsterState.Dead;
             StopMovement();
+
+            // Tắt NavMeshAgent khi chết để Agent không giữ/nâng lơ lửng xác quái và không cản đường
+            if (navAgent != null)
+            {
+                navAgent.enabled = false;
+            }
+
+            // Hạ thấp CapsuleCollider để người chơi bước qua được nhưng vẫn ngắm bấm [F] hấp thụ DNA dễ dàng
+            if (selfCollider is CapsuleCollider cap)
+            {
+                cap.height = 0.45f;
+                cap.radius = 0.35f;
+                cap.center = new Vector3(0f, 0.22f, 0f);
+            }
+
+            float scale = Mathf.Max(0.1f, transform.localScale.y);
+            hasDeadFloorY = TrySampleFloorY(transform.position, scale, out deadFloorY);
+
+            if (meshRenderers != null)
+            {
+                for (int i = 0; i < meshRenderers.Length; i++)
+                {
+                    if (meshRenderers[i] is SkinnedMeshRenderer smr)
+                    {
+                        smr.updateWhenOffscreen = true;
+                    }
+                }
+            }
+
+            if (animator != null) animator.speed = 1f;
             animator.SetBool(IsDeadHash, true);
             UpdateInfiltratorVisibility();
         }

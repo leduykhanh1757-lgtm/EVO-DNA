@@ -9,8 +9,8 @@ namespace EvoDNA.Player
     public class FirstPersonController : MonoBehaviour
     {
         [Header("World Scale Synchronization (Đồng bộ kích thước với Map)")]
-        [Tooltip("Tỷ lệ kích thước nhân vật so với môi trường (Map đang ở tỷ lệ ~20-22)")]
-        [SerializeField] private float playerWorldScale = 22f;
+        [Tooltip("Tỷ lệ kích thước nhân vật so với môi trường (Chuẩn Unity 1x = 1.0)")]
+        [SerializeField] private float playerWorldScale = 1f;
 
         [Header("References")]
         [SerializeField] private Transform cameraRoot;
@@ -54,11 +54,7 @@ namespace EvoDNA.Player
 
         private void Awake()
         {
-            // Bắt buộc đồng bộ Scale của Player_POV với Map (Scale = 22) ngay lập tức
-            if (playerWorldScale < 5f)
-            {
-                playerWorldScale = 22f;
-            }
+            playerWorldScale = Mathf.Max(0.1f, playerWorldScale);
             transform.localScale = Vector3.one * playerWorldScale;
 
             controller = GetComponent<CharacterController>();
@@ -68,17 +64,6 @@ namespace EvoDNA.Player
                 controller.radius = characterRadius;
                 controller.center = new Vector3(0f, standingHeight * 0.5f, 0f);
                 controller.stepOffset = 0.4f;
-            }
-
-            // Nếu vị trí Y của Player bị đặt quá cao trên nóc trần nhà (VD: Y = 75) -> hạ xuống mặt sàn tầng 1 (Y = 4.5)
-            if (transform.position.y > 45f)
-            {
-                bool wasEnabled = controller != null && controller.enabled;
-                if (controller != null) controller.enabled = false;
-                Vector3 pos = transform.position;
-                pos.y = 4.5f;
-                transform.position = pos;
-                if (controller != null) controller.enabled = wasEnabled;
             }
 
             if (cameraRoot == null && Camera.main != null)

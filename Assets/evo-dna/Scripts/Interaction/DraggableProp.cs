@@ -3,13 +3,17 @@ using UnityEngine.AI;
 using EvoDNA.Player;
 using EvoDNA.AI;
 using EvoDNA.Systems;
+using EvoDNA.UI;
 
 namespace EvoDNA.Interaction
 {
     public class DraggableProp : MonoBehaviour, IInteractable
     {
-        [Header("Carry & Throw Settings")]
+        [Header("Carry, Throw & Bag Settings")]
         [SerializeField] private string propName = "Đồ vật";
+        [SerializeField] private bool canStoreInInventory = true;
+        [SerializeField] private string itemId = string.Empty;
+        [SerializeField] private ItemCategory itemCategory = ItemCategory.Tool;
         [SerializeField] private float followSpeed = 16f;
         [SerializeField] private float throwSpeed = 13f;
         [SerializeField] private float throwGravity = 22f;
@@ -40,18 +44,22 @@ namespace EvoDNA.Interaction
 
         public bool IsCarried => isCarried;
         public string PropName => propName;
+        public bool CanStoreInInventory => canStoreInInventory;
+        public ItemCategory Category => itemCategory;
+        public string ItemId => string.IsNullOrEmpty(itemId) ? $"prop_{propName.ToLowerInvariant().Replace(' ', '_')}" : itemId;
 
         private void Awake()
         {
             propRenderer = GetComponentInChildren<Renderer>();
             propColliders = GetComponentsInChildren<Collider>();
+            float worldScale = GetWorldScale();
 
             if (propRenderer != null)
             {
                 Bounds b = propRenderer.bounds;
-                // Nếu Mesh trong FBX là một cụm gộp nhiều phòng (kích thước ngang > 60 đơn vị):
-                // Xóa BoxCollider bao trùm hành lang (thay bằng MeshCollider chuẩn xác) và hủy DraggableProp trên cụm gộp này.
-                if (b.extents.x > 30f || b.extents.z > 30f)
+                // Nếu Mesh trong FBX là một cụm gộp nhiều phòng -> thay BoxCollider bằng MeshCollider và hủy DraggableProp
+                float maxSinglePropExtent = 3.2f * worldScale;
+                if (b.extents.x > maxSinglePropExtent || b.extents.z > maxSinglePropExtent)
                 {
                     BoxCollider[] boxes = GetComponents<BoxCollider>();
                     for (int i = 0; i < boxes.Length; i++)
@@ -75,25 +83,24 @@ namespace EvoDNA.Interaction
 
                 centerToPivotOffset = transform.position - b.center;
                 propExtents = b.extents;
-                horizontalRadius = Mathf.Max(0.1f, Mathf.Max(propExtents.x, propExtents.z));
+                horizontalRadius = Mathf.Max(0.08f * worldScale, Mathf.Max(propExtents.x, propExtents.z));
                 bottomToPivotY = transform.position.y - b.min.y;
                 defaultFloorY = b.min.y;
             }
             else
             {
                 centerToPivotOffset = Vector3.zero;
-                propExtents = new Vector3(3f, 5f, 3f);
-                horizontalRadius = 3f;
+                propExtents = new Vector3(0.25f * worldScale, 0.35f * worldScale, 0.25f * worldScale);
+                horizontalRadius = 0.25f * worldScale;
                 bottomToPivotY = 0f;
                 defaultFloorY = transform.position.y;
             }
 
-            CreatePropNavMeshObstacle();
+            CreatePropNavMeshObstacle(worldScale);
         }
 
-        private void CreatePropNavMeshObstacle()
+        private void CreatePropNavMeshObstacle(float worldScale)
         {
-            // Tạo NavMeshObstacle độc lập với Scale của FBX để khoét lưới NavMesh đúng vị trí đồ vật đặt xuống
             GameObject obsObj = new GameObject($"PropNavObstacle_{gameObject.name}");
             navObstacleTransform = obsObj.transform;
             navObstacleTransform.SetPositionAndRotation(transform.position - centerToPivotOffset, Quaternion.identity);
@@ -102,13 +109,13 @@ namespace EvoDNA.Interaction
             propNavObstacle.shape = NavMeshObstacleShape.Box;
             propNavObstacle.center = Vector3.zero;
             propNavObstacle.size = new Vector3(
-                Mathf.Max(3.5f, propExtents.x * 2.05f),
-                Mathf.Max(6.0f, propExtents.y * 2.05f),
-                Mathf.Max(3.5f, propExtents.z * 2.05f)
+                Mathf.Max(0.22f * worldScale, propExtents.x * 2.02f),
+                Mathf.Max(0.35f * worldScale, propExtents.y * 2.02f),
+                Mathf.Max(0.22f * worldScale, propExtents.z * 2.02f)
             );
             propNavObstacle.carving = true;
             propNavObstacle.carveOnlyStationary = false;
-            propNavObstacle.carvingMoveThreshold = 0.5f;
+            propNavObstacle.carvingMoveThreshold = Mathf.Max(0.05f, 0.08f * worldScale);
             propNavObstacle.carvingTimeToStationary = 0.1f;
             propNavObstacle.enabled = true;
         }
@@ -126,6 +133,14 @@ namespace EvoDNA.Interaction
             propName = newName;
         }
 
+        public void ConfigureProp(string newName, bool storable = true, ItemCategory category = ItemCategory.Tool, string customItemId = "")
+        {
+            propName = newName;
+            canStoreInInventory = storable;
+            itemCategory = category;
+            itemId = customItemId;
+        }
+
         public Vector3 GetWorldCenter()
         {
             return transform.position - centerToPivotOffset;
@@ -133,9 +148,46 @@ namespace EvoDNA.Interaction
 
         public string GetInteractPrompt()
         {
-            return isCarried
-                ? $"[F] Đặt {propName} xuống  |  [G / Chuột Trái] Ném"
-                : $"[F] Cầm {propName}";
+            if (!isCarried)
+            {
+                return $"[F] Nhặt {propName}";
+            }
+
+            return canStoreInInventory
+                ? $"[T] Cất {propName} vào Túi đồ  |  [F] Đặt xuống  |  [G / Chuột Trái] Ném"
+                : $"[F] Đặt {propName} xuống  |  [G / Chuột Trái] Ném";
+        }
+
+        public bool StoreInInventory(GameObject interactor)
+        {
+            if (!canStoreInInventory || interactor == null) return false;
+
+            InventoryManager inv = interactor.GetComponent<InventoryManager>();
+            if (inv == null) inv = interactor.AddComponent<InventoryManager>();
+
+            isCarried = false;
+            isThrown = false;
+            holderCamera = null;
+            SetCollidersEnabled(false);
+
+            inv.StoreCarriedProp(this);
+            GameHUDManager.Instance.ShowNotification($"Đã cất {propName} vào Túi đồ! (Bấm [Tab] để xem)", 2.0f);
+            gameObject.SetActive(false);
+            return true;
+        }
+
+        public void RetrieveFromInventory(GameObject interactor)
+        {
+            if (interactor == null) return;
+
+            FirstPersonController fp = interactor.GetComponent<FirstPersonController>();
+            Transform cam = (fp != null && fp.CameraRoot != null) ? fp.CameraRoot : (Camera.main != null ? Camera.main.transform : interactor.transform);
+            float scale = fp != null ? Mathf.Max(0.1f, fp.PlayerWorldScale) : 1f;
+
+            Vector3 spawnCenter = cam.position + cam.forward * (1.1f * scale) + Vector3.down * (0.15f * scale);
+            transform.position = spawnCenter + centerToPivotOffset;
+            gameObject.SetActive(true);
+            BeginCarry(interactor);
         }
 
         public void Interact(GameObject interactor)
@@ -486,9 +538,16 @@ namespace EvoDNA.Interaction
         {
             if (currentInteractor != null)
             {
-                return Mathf.Max(1f, currentInteractor.transform.localScale.y);
+                return Mathf.Max(0.1f, currentInteractor.transform.localScale.y);
             }
-            return 20f;
+
+            FirstPersonController fp = FindFirstObjectByType<FirstPersonController>();
+            if (fp != null)
+            {
+                return Mathf.Max(0.1f, fp.PlayerWorldScale);
+            }
+
+            return 1f;
         }
 
         private void SetCollidersEnabled(bool enabledState)

@@ -7,6 +7,9 @@ namespace EvoDNA.Player
 {
     public class FlashlightController : MonoBehaviour
     {
+        [Header("Unlock State (Phải nhặt trong phòng mới dùng được)")]
+        [SerializeField] private bool hasFlashlight = false;
+
         [Header("References")]
         [SerializeField] private Light spotLight;
 
@@ -17,16 +20,27 @@ namespace EvoDNA.Player
         [SerializeField] private float uvIntensity = 3.5f;
         [SerializeField] private float baseRange = 24f;
 
-        private bool isFlashlightOn = true;
+        private bool isFlashlightOn;
         private bool isUVMode;
 
-        public bool IsFlashlightOn => isFlashlightOn;
+        public bool HasFlashlight => hasFlashlight;
+        public bool IsFlashlightOn => hasFlashlight && isFlashlightOn;
         public bool IsUVMode => isUVMode;
 
         private void Awake()
         {
+            isFlashlightOn = hasFlashlight;
             EnsureSpotLight();
             ApplyLightState();
+        }
+
+        public void UnlockFlashlight()
+        {
+            hasFlashlight = true;
+            isFlashlightOn = true;
+            EnsureSpotLight();
+            ApplyLightState();
+            GameHUDManager.Instance.ShowNotification("Đã nhặt Đèn Pin! Bấm [Q] Bật/Tắt  |  [U] Đèn UV", 2.4f);
         }
 
         private void EnsureSpotLight()
@@ -63,16 +77,24 @@ namespace EvoDNA.Player
                 return;
             }
 
+            if (GameHUDManager.IsAnyOverlayPopupOpen) return;
+
             // Phím Q: Bật / Tắt đèn pin theo đúng GDD
             if (kb.qKey.wasPressedThisFrame)
             {
+                if (!hasFlashlight)
+                {
+                    GameHUDManager.Instance.ShowNotification("Bạn chưa có Đèn Pin! Hãy tìm và nhặt Đèn Pin trong phòng.", 2.0f);
+                    return;
+                }
+
                 isFlashlightOn = !isFlashlightOn;
                 ApplyLightState();
                 GameHUDManager.Instance.ShowNotification(isFlashlightOn ? "Đèn pin [Q]: BẬT" : "Đèn pin [Q]: TẮT", 1.2f);
             }
 
             // Phím U: Chuyển chế độ Đèn UV để soi quái tàng hình (Infiltrator Tầng 2)
-            if (kb.uKey.wasPressedThisFrame && isFlashlightOn)
+            if (kb.uKey.wasPressedThisFrame && hasFlashlight && isFlashlightOn)
             {
                 isUVMode = !isUVMode;
                 ApplyLightState();
@@ -81,7 +103,7 @@ namespace EvoDNA.Player
 
             if (spotLight != null)
             {
-                bool uvActive = isFlashlightOn && isUVMode;
+                bool uvActive = hasFlashlight && isFlashlightOn && isUVMode;
                 GameEvents.RaiseUVLightUpdated(uvActive, spotLight.transform, spotLight.range, spotLight.spotAngle);
             }
         }
@@ -93,17 +115,17 @@ namespace EvoDNA.Player
                 return;
             }
 
-            float scale = Mathf.Max(1f, transform.localScale.y);
+            float scale = Mathf.Max(0.1f, transform.localScale.y);
             float distanceAttenuationCompensation = scale * scale;
 
             spotLight.type = LightType.Spot;
             spotLight.renderMode = LightRenderMode.ForcePixel;
             spotLight.shadows = LightShadows.Soft;
-            spotLight.spotAngle = 58f;
-            spotLight.innerSpotAngle = 32f;
+            spotLight.spotAngle = 55f;
+            spotLight.innerSpotAngle = 25f;
             spotLight.range = baseRange * scale;
 
-            spotLight.enabled = isFlashlightOn;
+            spotLight.enabled = hasFlashlight && isFlashlightOn;
             spotLight.color = isUVMode ? uvLightColor : normalLightColor;
 
             float basePower = isUVMode ? uvIntensity : normalIntensity;

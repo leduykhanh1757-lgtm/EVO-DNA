@@ -9,6 +9,9 @@ namespace EvoDNA.Combat
 {
     public class HandgunWeapon : MonoBehaviour
     {
+        [Header("Unlock State (Phải nhặt trong phòng mới dùng được)")]
+        [SerializeField] private bool hasHandgun = false;
+
         [Header("Handgun Rules (GDD: Limited Ammo, R Equip, LMB Shoot, RMB Reload)")]
         [SerializeField] private int clipCapacity = 7;
         [SerializeField] private int currentClipAmmo = 7;
@@ -36,7 +39,8 @@ namespace EvoDNA.Combat
         private float reloadTimer;
         private float recoilOffset;
 
-        public bool IsEquipped => isEquipped;
+        public bool HasHandgun => hasHandgun;
+        public bool IsEquipped => hasHandgun && isEquipped;
         public int CurrentClipAmmo => currentClipAmmo;
         public int ReserveAmmo => reserveAmmo;
 
@@ -109,7 +113,7 @@ namespace EvoDNA.Combat
 
         public void SetEquipped(bool equippedState)
         {
-            isEquipped = equippedState;
+            isEquipped = hasHandgun && equippedState;
             if (!isEquipped)
             {
                 isReloading = false;
@@ -126,6 +130,17 @@ namespace EvoDNA.Combat
             }
 
             RefreshWeaponHUD();
+        }
+
+        public void UnlockHandgun(int bonusReserveAmmo = 0)
+        {
+            hasHandgun = true;
+            if (bonusReserveAmmo > 0)
+            {
+                reserveAmmo += bonusReserveAmmo;
+            }
+            SetEquipped(true);
+            GameHUDManager.Instance.ShowNotification($"Đã nhặt Súng Lục M1911! Bấm [R] Rút/Cất  |  [Chuột Trái] Bắn ({currentClipAmmo}/{reserveAmmo})", 2.6f);
         }
 
         public void AddAmmo(int amount)
@@ -145,6 +160,7 @@ namespace EvoDNA.Combat
             }
 
             if (DoorController.IsPasscodePopupOpen ||
+                GameHUDManager.IsAnyOverlayPopupOpen ||
                 (interactionRaycast != null && (interactionRaycast.IsCarryingProp || interactionRaycast.IsPlayerHiding)))
             {
                 return;
@@ -153,6 +169,12 @@ namespace EvoDNA.Combat
             // Phím R: Trang bị / Cất súng
             if (kb.rKey.wasPressedThisFrame)
             {
+                if (!hasHandgun)
+                {
+                    GameHUDManager.Instance.ShowNotification("Bạn chưa có Súng Lục! Hãy tìm và nhặt Súng trong phòng.", 2.0f);
+                    return;
+                }
+
                 SetEquipped(!isEquipped);
                 return;
             }
@@ -224,11 +246,19 @@ namespace EvoDNA.Combat
                 Ray ray = new Ray(cameraTransform.position, cameraTransform.forward);
                 if (Physics.SphereCast(ray, 0.2f * scale, out RaycastHit hit, fireRange * scale, ~0, QueryTriggerInteraction.Ignore))
                 {
-                    MonsterAI monster = hit.collider.GetComponentInParent<MonsterAI>();
-                    if (monster != null && !monster.IsDead)
+                    FuseBoxController fuseBox = hit.collider.GetComponentInParent<FuseBoxController>();
+                    if (fuseBox != null)
                     {
-                        monster.TakeDamage(bulletDamage);
-                        GameHUDManager.Instance.ShowNotification($"Bắn trúng quái! (-{bulletDamage} HP)");
+                        fuseBox.TriggerBreakByWeapon("Súng Lục");
+                    }
+                    else
+                    {
+                        MonsterAI monster = hit.collider.GetComponentInParent<MonsterAI>();
+                        if (monster != null && !monster.IsDead)
+                        {
+                            monster.TakeDamage(bulletDamage);
+                            GameHUDManager.Instance.ShowNotification($"Bắn trúng quái! (-{bulletDamage} HP)");
+                        }
                     }
                 }
             }
