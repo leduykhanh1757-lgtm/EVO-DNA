@@ -127,7 +127,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bc639b4a2afb56c4899a9ddc7aebdb5c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EvoDNA.Interaction.PickupItem
-  itemId: item_pf_item_pin_denpin
-  displayName: PF_Item_pin_denpin
-  category: 4
+  itemId: item_battery
+  displayName: "Vi\xEAn Pin"
+  category: 11
   amount: 1

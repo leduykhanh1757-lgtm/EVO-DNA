@@ -69,6 +69,17 @@ namespace EvoDNA.UI
         private Text weaponText;
         private string lastWeaponValue = string.Empty;
 
+        // Flashlight Battery HUD
+        private GameObject batteryPanel;
+        private readonly Image[] batteryBars = new Image[4];
+        private Text batteryReserveText;
+
+        private FlashlightBattery boundBattery;
+        private FlashlightController boundFlashlight;
+
+        private int lastBatteryBarCount = -1;
+        private int lastReserveBatteryCount = -1;
+
         // Top-left Objective HUD (ẩn mặc định, chỉ hiện khi mở khóa điều kiện và tự ẩn sau khi hoàn thành)
         private GameObject objectivePanel;
         private Text objectiveText;
@@ -140,12 +151,22 @@ namespace EvoDNA.UI
             boundPlayer = fp;
             boundInventory = inv;
             boundInteraction = inter;
+
+            // Liên kết hệ thống đèn pin
+            if (boundPlayer != null)
+            {
+                boundBattery = boundPlayer.GetComponent<FlashlightBattery>();
+                boundFlashlight = boundPlayer.GetComponent<FlashlightController>();
+            }
+
             RefreshInventoryUI(boundInventory);
             _ = QuestManager.Instance;
         }
 
         private void Update()
         {
+            UpdateBatteryHUD();
+
             if (notificationTimer > 0f)
             {
                 notificationTimer -= Time.deltaTime;
@@ -291,7 +312,10 @@ namespace EvoDNA.UI
                     else if (entry.category == ItemCategory.USB)
                         actionHint = "[Bấm để ĐỌC DỮ LIỆU]";
                     else if (entry.category == ItemCategory.Flashlight)
-                        actionHint = "[Đã mở khóa: Q / U]";
+                    {
+                        bool hasUV = boundFlashlight != null && boundFlashlight.HasUVUpgrade;
+                        actionHint = hasUV ? "[Đã mở khóa: Q / V]" : "[Q | UV chưa mở khóa]";
+                    }
                     else if (entry.category == ItemCategory.Knife)
                         actionHint = "[Đã mở khóa: Phím E]";
                     else if (entry.category == ItemCategory.Handgun)
@@ -303,7 +327,7 @@ namespace EvoDNA.UI
                     else
                         actionHint = "[Vật phẩm Túi đồ]";
 
-                    inventorySlotLabels[i].text = $"{entry.displayName}  x{entry.count}     {actionHint}";
+                    inventorySlotLabels[i].text = $"[{i + 1}]  {entry.displayName}  x{entry.count}     {actionHint}";
                 }
                 else
                 {
@@ -313,7 +337,7 @@ namespace EvoDNA.UI
             }
         }
 
-        private void HandleInventorySlotClicked(int slotIndex)
+        public void HandleInventorySlotClicked(int slotIndex)
         {
             if (boundInventory == null || slotIndex < 0 || slotIndex >= inventorySlotItemIds.Count) return;
 
@@ -565,6 +589,9 @@ namespace EvoDNA.UI
             weaponText = CreateText("WeaponText", weaponPanel.transform, string.Empty, 20, Color.white, TextAnchor.MiddleCenter);
             weaponPanel.SetActive(false);
 
+            // Khởi tạo HUD pin
+            BuildBatteryHUD();
+
             // 6. Góc trên trái: Mục tiêu nhiệm vụ hiện tại (mặc định ẩn, chỉ hiện khi người chơi phát hiện trở ngại/manh mối)
             objectivePanel = CreatePanel("ObjectiveHUDPanel", transform, new Vector2(0f, 1f), new Vector2(236f, -60f), new Vector2(440f, 92f), new Color(0.05f, 0.08f, 0.13f, 0.84f));
             objectiveText = CreateText(
@@ -587,6 +614,144 @@ namespace EvoDNA.UI
             BuildInventoryPopup();
             BuildHelpPopup();
             BuildPasscodePopup();
+        }
+
+        private void UpdateBatteryHUD()
+        {
+            if (batteryPanel == null)
+                return;
+
+            if (boundBattery == null || boundFlashlight == null)
+            {
+                batteryPanel.SetActive(false);
+                return;
+            }
+
+            float percentage = boundBattery.BatteryPercentage;
+
+            // Chỉ hiện khi có đèn pin và đang bật đèn
+            // hoặc năng lượng pin dưới 25%
+            bool shouldShow = boundFlashlight.HasFlashlight &&
+                (boundFlashlight.IsFlashlightOn || percentage < 0.25f);
+
+            if (batteryPanel.activeSelf != shouldShow)
+            {
+                batteryPanel.SetActive(shouldShow);
+            }
+
+            if (!shouldShow)
+                return;
+
+            // Tính số vạch năng lượng
+            int activeBars = Mathf.Clamp(
+                Mathf.CeilToInt(percentage * 4f), 0, 4
+            );
+
+            // Chỉ cập nhật khi số vạch thay đổi
+            if (activeBars != lastBatteryBarCount)
+            {
+                lastBatteryBarCount = activeBars;
+
+                Color activeColor = activeBars == 1
+                    ? new Color(1f, 0.8f, 0.4f, 1f)
+                    : new Color(0.82f, 0.96f, 1f, 1f);
+
+                Color emptyColor = new Color(
+                    0.22f, 0.26f, 0.31f, 1f
+                );
+
+                for (int i = 0; i < 4; i++)
+                {
+                    batteryBars[i].color = i < activeBars
+                        ? activeColor
+                        : emptyColor;
+                }
+            }
+
+            // Cập nhật số pin dự trữ
+            int reserveCount = boundBattery.ReserveBatteryCount;
+
+            if (reserveCount != lastReserveBatteryCount)
+            {
+                lastReserveBatteryCount = reserveCount;
+                batteryReserveText.text = "x" + reserveCount;
+            }
+        }
+
+        private void BuildBatteryHUD()
+        {
+            // Khung HUD pin, nằm phía trên HUD vũ khí
+            batteryPanel = CreatePanel(
+                "BatteryHUDPanel",
+                transform,
+                new Vector2(1f, 0f),
+                new Vector2(-170f, 96f),
+                new Vector2(300f, 46f),
+                new Color(0.05f, 0.07f, 0.1f, 0.85f)
+            );
+
+            batteryPanel.GetComponent<Image>().raycastTarget = false;
+
+            // Nhãn PIN
+            GameObject labelPanel = CreatePanel(
+                "BatteryLabelPanel",
+                batteryPanel.transform,
+                new Vector2(0f, 0.5f),
+                new Vector2(38f, 0f),
+                new Vector2(60f, 40f),
+                Color.clear
+            );
+
+            labelPanel.GetComponent<Image>().raycastTarget = false;
+
+            CreateText(
+                "BatteryLabel",
+                labelPanel.transform,
+                "PIN",
+                20,
+                Color.white,
+                TextAnchor.MiddleCenter
+            );
+
+            // Tạo 4 vạch năng lượng
+            for (int i = 0; i < 4; i++)
+            {
+                GameObject bar = CreatePanel(
+                    "BatteryBar_" + i,
+                    batteryPanel.transform,
+                    new Vector2(0f, 0.5f),
+                    new Vector2(88f + i * 32f, 0f),
+                    new Vector2(26f, 22f),
+                    new Color(0.82f, 0.96f, 1f, 1f)
+                );
+
+                batteryBars[i] = bar.GetComponent<Image>();
+                batteryBars[i].raycastTarget = false;
+            }
+
+            // Số lượng pin dự trữ
+            GameObject reservePanel = CreatePanel(
+                "BatteryReservePanel",
+                batteryPanel.transform,
+                new Vector2(1f, 0.5f),
+                new Vector2(-40f, 0f),
+                new Vector2(64f, 40f),
+                Color.clear
+            );
+
+            reservePanel.GetComponent<Image>().raycastTarget = false;
+
+            batteryReserveText = CreateText(
+                "BatteryReserveText",
+                reservePanel.transform,
+                "x0",
+                20,
+                Color.white,
+                TextAnchor.MiddleCenter
+            );
+
+            // Mặc định ẩn HUD
+            batteryPanel.SetActive(false);
         }
 
         private void BuildTopRightActionBar()
@@ -629,7 +794,7 @@ namespace EvoDNA.UI
             GameObject badgeObj = CreatePanel("BagCountBadge", bagBtnObj.transform, new Vector2(1f, 0.5f), new Vector2(-20f, 0f), new Vector2(30f, 30f), new Color(0.16f, 0.62f, 0.45f, 1f));
             bagBadgeText = CreateText("BadgeText", badgeObj.transform, "0", 16, Color.white, TextAnchor.MiddleCenter);
 
-            // Nút HƯỚNG DẪN [1] nằm cạnh trái nút Túi đồ
+            // Nút HƯỚNG DẪN [F1] nằm cạnh trái nút Túi đồ
             GameObject helpBtnObj = CreatePanel("Btn_HelpHUD", transform, new Vector2(1f, 1f), new Vector2(-296f, -44f), new Vector2(174f, 56f), new Color(0.11f, 0.14f, 0.2f, 0.92f));
             Button helpBtn = helpBtnObj.AddComponent<Button>();
             helpBtn.onClick.AddListener(ToggleHelpPopup);
@@ -646,7 +811,7 @@ namespace EvoDNA.UI
             hlRt.offsetMax = new Vector2(-6f, 0f);
             Text helpLabel = helpLabelObj.AddComponent<Text>();
             helpLabel.font = defaultFont;
-            helpLabel.text = "HƯỚNG DẪN\n[1]";
+            helpLabel.text = "HƯỚNG DẪN\n[F1]";
             helpLabel.fontSize = 15;
             helpLabel.fontStyle = FontStyle.Bold;
             helpLabel.color = new Color(1f, 0.94f, 0.72f, 1f);
@@ -664,12 +829,12 @@ namespace EvoDNA.UI
             GameObject emptyObj = CreatePanel("EmptyNotice", inventoryPopupRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 15f), new Vector2(560f, 90f), new Color(0f, 0f, 0f, 0f));
             inventoryEmptyText = CreateText("EmptyText", emptyObj.transform, "Túi đồ đang trống!\nĐến gần đồ vật bấm [F] để nhặt, sau đó bấm [T] để cất vào túi.", 20, new Color(0.7f, 0.78f, 0.85f, 1f), TextAnchor.MiddleCenter);
 
-            // Tạo sẵn 8 dòng slot tái sử dụng (Zero-GC, không Instantiate khi mở túi đồ)
-            const int maxSlots = 8;
+            // Tạo sẵn 9 dòng slot tái sử dụng (Zero-GC, không Instantiate khi mở túi đồ)
+            const int maxSlots = 9;
             for (int i = 0; i < maxSlots; i++)
             {
                 int slotIdx = i;
-                float yPos = 185f - i * 50f;
+                float yPos = 185f - i * 45f;
                 GameObject slotObj = CreatePanel($"InvSlot_{i}", inventoryPopupRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, yPos), new Vector2(580f, 42f), new Color(0.13f, 0.19f, 0.27f, 1f));
                 Button btn = slotObj.AddComponent<Button>();
                 btn.onClick.AddListener(() => HandleInventorySlotClicked(slotIdx));
@@ -703,11 +868,11 @@ namespace EvoDNA.UI
                 "•  [Space]                    :  Nhảy (Jump)\n" +
                 "•  [F]                           :  Mở / Đóng cửa  |  Trốn (Giường, Tủ, Ống kính)  |  Nhặt đồ\n" +
                 "•  [Khi đang cầm đồ]     :  [T] Cất vào Túi đồ   |   [F] Đặt xuống   |   [G / Chuột Trái] Ném\n" +
-                "•  [Q]  /  [U]                 :  Bật/Tắt Đèn pin [Q]   |   Chế độ Đèn UV [U]\n" +
+                "•  [Q]  /  [V]                 :  Bật/Tắt Đèn pin | UV (sau nâng cấp)\n" +
                 "•  [E]  /  [R]                 :  Rút/Cất Dao [E]   |   Rút/Cất Súng [R] (Chuột Trái bắn, Phải nạp)\n" +
                 "•  [H]                           :  Dùng nhanh Hộp thuốc hồi máu (+45 HP)\n" +
                 "•  [Tab hoặc I]             :  Mở / Đóng Túi Đồ góc trên phải\n" +
-                "•  [1 hoặc ESC]             :  Mở / Đóng bảng Hướng Dẫn này";
+                "•  [F1 hoặc ESC]             :  Mở / Đóng bảng Hướng Dẫn này";
 
             GameObject bodyBox = CreatePanel("GuideBody", helpPopupRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(700f, 445f), new Color(0.08f, 0.11f, 0.16f, 0.9f));
             Text bodyTxt = CreateText("BodyText", bodyBox.transform, guideBody, 20, new Color(0.92f, 0.96f, 1f, 1f), TextAnchor.MiddleLeft);

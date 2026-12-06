@@ -95,6 +95,11 @@ namespace EvoDNA.AI
         private float deadFloorY;
         private bool hasDeadFloorY;
 
+        [Header("Stun Settings")]
+        [SerializeField] private float stunTimer = 0f;
+
+        public bool IsStunned => stunTimer > 0f;
+
         public bool IsDead => currentState == MonsterState.Dead;
 
         private void Awake()
@@ -436,6 +441,28 @@ namespace EvoDNA.AI
             }
 
             UpdateInfiltratorVisibility();
+
+            // Xử lý trạng thái bị choáng
+            if (IsStunned)
+            {
+                stunTimer = Mathf.Max(0f, stunTimer - Time.deltaTime);
+                StopMovement();
+                if (animator != null)
+                {
+                    animator.speed = 0f;
+                }
+
+                if (!IsStunned)
+                {
+                    if (animator != null)
+                    {
+                        animator.speed = 1f;
+                    }
+                    hasIssuedDestination = false;
+                }
+
+                return;
+            }
 
             float scale = Mathf.Max(0.1f, transform.localScale.y);
 
@@ -1161,7 +1188,7 @@ namespace EvoDNA.AI
 
         private void HandleNoiseHeard(Vector3 noisePos, float noiseRadius)
         {
-            if (currentState == MonsterState.Dead || currentState == MonsterState.Chase || currentState == MonsterState.Attack)
+            if (IsStunned || currentState == MonsterState.Dead || currentState == MonsterState.Chase || currentState == MonsterState.Attack)
             {
                 return;
             }
@@ -1222,6 +1249,25 @@ namespace EvoDNA.AI
             }
         }
 
+        public void ApplyStun(float duration)
+        {
+            if (IsDead || duration <= 0f)
+            {
+                return;
+            }
+
+            stunTimer = Mathf.Max(stunTimer, duration);
+
+            StopMovement();
+
+            if (animator != null)
+            {
+                animator.ResetTrigger(SwipeAttackHash);
+                animator.ResetTrigger(JumpAttackHash);
+                animator.speed = 0f;
+            }
+        }
+
         public void TakeDamage(float damage)
         {
             if (currentState == MonsterState.Dead)
@@ -1242,6 +1288,7 @@ namespace EvoDNA.AI
 
         private void Die()
         {
+            stunTimer = 0f;
             currentState = MonsterState.Dead;
             StopMovement();
 

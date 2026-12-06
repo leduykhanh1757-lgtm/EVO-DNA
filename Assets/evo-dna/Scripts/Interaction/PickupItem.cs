@@ -32,8 +32,49 @@ namespace EvoDNA.Interaction
             InventoryManager inv = interactor.GetComponent<InventoryManager>();
             if (inv == null) inv = interactor.AddComponent<InventoryManager>();
 
+            if (category == ItemCategory.Battery && !inv.CanAddBattery(amount))
+            {
+                GameHUDManager.Instance.ShowNotification(
+                    "Túi đồ đã có tối đa 3 viên pin!", 2.0f);
+                return;
+            }
             inv.AddItem(itemId, displayName, category, amount);
-            GameHUDManager.Instance.ShowNotification($"Đã cất vào Túi đồ: {displayName}", 1.8f);
+            if (category == ItemCategory.Battery)
+            {
+                if (!inv.HasCategory(ItemCategory.Flashlight))
+                {
+                    GameHUDManager.Instance.ShowNotification(
+                        "Đã nhặt viên pin! Hãy tìm đèn pin để sử dụng.",
+                        4.0f);
+                }
+                else
+                {
+                    GameHUDManager.Instance.ShowNotification(
+                        "Đã nhặt viên pin! Pin sẽ được tự động lắp hoặc dùng để thay thế.",
+                        4.0f);
+                }
+            }
+            else if (category == ItemCategory.Flashlight)
+            {
+                if (inv.GetBatteryCount() > 0)
+                {
+                    GameHUDManager.Instance.ShowNotification(
+                        "Đã nhặt đèn pin! Hệ thống sẽ tự động lắp pin.",
+                        4.0f);
+                }
+                else
+                {
+                    GameHUDManager.Instance.ShowNotification(
+                        "Đã nhặt đèn pin! Hãy tìm viên pin để sử dụng.",
+                        4.0f);
+                }
+            }
+            else
+            {
+                GameHUDManager.Instance.ShowNotification(
+                    "Đã nhặt: " + displayName,
+                    2.0f);
+            }
             gameObject.SetActive(false);
         }
     }

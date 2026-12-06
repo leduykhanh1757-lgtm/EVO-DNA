@@ -22,6 +22,7 @@ namespace EvoDNA.Interaction
         private Transform currentInteractableTransform;
         private float stickyTimer;
         private DraggableProp activeCarriedProp;
+        private ItemHighlight currentHighlightedItem;
         private HidingSpot activeHidingSpot;
         private string currentPrompt = string.Empty;
         private bool wasInteractTriggeredThisFrame;
@@ -74,11 +75,16 @@ namespace EvoDNA.Interaction
 
             Keyboard kb = Keyboard.current;
             Mouse mouse = Mouse.current;
-            if (kb == null || CircuitPuzzleUI.IsPuzzleOpen) return;
+            if (kb == null || CircuitPuzzleUI.IsPuzzleOpen)
+            {
+                UpdateItemHighlight(null);
+                return;
+            } 
 
             // Phím 1: Mở / Đóng Bảng Hướng Dẫn Điều Khiển
-            if ((kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) && !DoorController.IsPasscodePopupOpen)
+            if ((kb.f1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) && !DoorController.IsPasscodePopupOpen)
             {
+                UpdateItemHighlight(null);
                 GameHUDManager.Instance.ToggleHelpPopup();
                 return;
             }
@@ -86,6 +92,7 @@ namespace EvoDNA.Interaction
             // Phím Tab hoặc I: Mở / Đóng Túi Đồ
             if ((kb.tabKey.wasPressedThisFrame || kb.iKey.wasPressedThisFrame) && !DoorController.IsPasscodePopupOpen)
             {
+                UpdateItemHighlight(null);
                 GameHUDManager.Instance.ToggleInventoryPopup();
                 return;
             }
@@ -99,6 +106,8 @@ namespace EvoDNA.Interaction
 
             if (cameraTransform == null || DoorController.IsAnyDoorCapturingInput || GameHUDManager.IsAnyOverlayPopupOpen)
             {
+                UpdateItemHighlight(null);
+
                 if (!string.IsNullOrEmpty(currentPrompt))
                 {
                     currentPrompt = string.Empty;
@@ -113,6 +122,7 @@ namespace EvoDNA.Interaction
             // 1. Nếu đang trốn trong điểm ẩn nấp -> bấm F để chui ra
             if (activeHidingSpot != null && activeHidingSpot.IsPlayerInside)
             {
+                UpdateItemHighlight(null);
                 currentInteractable = activeHidingSpot;
                 UpdatePromptUI(activeHidingSpot.GetInteractPrompt());
                 if (kb.fKey.wasPressedThisFrame)
@@ -125,8 +135,42 @@ namespace EvoDNA.Interaction
             }
 
             // 2. Nếu đang cầm đồ vật trên tay -> 2 lựa chọn chính: [T] Cất vào Túi đồ  |  [F] Đặt xuống  |  [G / Chuột Trái] Ném
+            // Lấy nhanh vật phẩm từ túi đồ bằng phím 1–9
+            int quickSlot = -1;
+
+            if (kb.digit1Key.wasPressedThisFrame) quickSlot = 0;
+            else if (kb.digit2Key.wasPressedThisFrame) quickSlot = 1;
+            else if (kb.digit3Key.wasPressedThisFrame) quickSlot = 2;
+            else if (kb.digit4Key.wasPressedThisFrame) quickSlot = 3;
+            else if (kb.digit5Key.wasPressedThisFrame) quickSlot = 4;
+            else if (kb.digit6Key.wasPressedThisFrame) quickSlot = 5;
+            else if (kb.digit7Key.wasPressedThisFrame) quickSlot = 6;
+            else if (kb.digit8Key.wasPressedThisFrame) quickSlot = 7;
+            else if (kb.digit9Key.wasPressedThisFrame) quickSlot = 8;
+
+            if (quickSlot >= 0)
+            {
+                UpdateItemHighlight(null);
+                if (!IsCarryingProp)
+                {
+                    wasInteractTriggeredThisFrame = true;
+                    GameHUDManager.Instance.RefreshInventoryUI(inventoryManager);
+                    GameHUDManager.Instance.HandleInventorySlotClicked(quickSlot);
+                }
+                else
+                {
+                    GameHUDManager.Instance.ShowNotification(
+                        "Hãy cất hoặc đặt vật phẩm đang cầm xuống trước!",
+                        2f
+                    );
+                }
+
+                return;
+            }
+
             if (activeCarriedProp != null && activeCarriedProp.IsCarried)
             {
+                UpdateItemHighlight(null);
                 currentInteractable = activeCarriedProp;
                 UpdatePromptUI(activeCarriedProp.GetInteractPrompt());
 
@@ -177,6 +221,8 @@ namespace EvoDNA.Interaction
 
             UpdatePromptUI(currentInteractable != null ? currentInteractable.GetInteractPrompt() : string.Empty);
 
+            UpdateItemHighlight(currentInteractable != null ? currentInteractableTransform : null);
+
             if (currentInteractable != null && kb.fKey.wasPressedThisFrame)
             {
                 wasInteractTriggeredThisFrame = true;
@@ -194,6 +240,7 @@ namespace EvoDNA.Interaction
                 currentInteractable = null;
                 currentInteractableTransform = null;
                 stickyTimer = 0f;
+                UpdateItemHighlight(null);
                 toTrigger.Interact(gameObject);
             }
         }
@@ -217,6 +264,35 @@ namespace EvoDNA.Interaction
             if (angle > 26f) return false;
 
             return HasUnobstructedLineOfSight(currentInteractableTransform, targetPos);
+        }
+
+        private void UpdateItemHighlight(Transform target)
+        {
+            ItemHighlight nextHighlight = null;
+
+            if (target != null)
+            {
+                nextHighlight =
+                    target.GetComponentInParent<ItemHighlight>();
+            }
+
+            // Không thay đổi nếu vẫn đang ngắm cùng vật phẩm
+            if (currentHighlightedItem == nextHighlight)
+                return;
+
+            // Trả vật phẩm cũ về màu trắng
+            if (currentHighlightedItem != null)
+            {
+                currentHighlightedItem.SetFocused(false);
+            }
+
+            currentHighlightedItem = nextHighlight;
+
+            // Chuyển vật phẩm mới sang màu vàng
+            if (currentHighlightedItem != null)
+            {
+                currentHighlightedItem.SetFocused(true);
+            }
         }
 
         private void UpdatePromptUI(string newPrompt)

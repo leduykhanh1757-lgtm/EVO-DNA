@@ -394,6 +394,12 @@ namespace EvoDNA.Interaction
                     if (monster != null && !monster.IsDead)
                     {
                         monster.TakeDamage(throwDamage);
+                        // Chỉ hóa chất mới gây choáng
+                        if (GetComponent<ChemicalBreak>() != null && !monster.IsDead)
+                        {
+                            monster.ApplyStun(2f);
+                            Debug.Log("[Chemical] Quái vật bị choáng trong 2 giây!");
+                        }
                         Debug.Log($"[Throw] Ném {propName} trúng quái vật! Gây {throwDamage} sát thương.");
                         LandAfterThrow(currentCenter, scale);
                         return;
@@ -429,6 +435,12 @@ namespace EvoDNA.Interaction
                 if (monster != null && !monster.IsDead)
                 {
                     monster.TakeDamage(throwDamage);
+                    // Chỉ hóa chất mới gây choáng
+                    if (GetComponent<ChemicalBreak>() != null && !monster.IsDead)
+                    {
+                        monster.ApplyStun(2f);
+                        Debug.Log("[Chemical] Quái vật bị choáng trong 2 giây!");
+                    }
                     Debug.Log($"[Throw] Ném {propName} trúng quái vật! Gây {throwDamage} sát thương.");
                     LandAfterThrow(currentCenter, scale);
                     return;
@@ -447,6 +459,13 @@ namespace EvoDNA.Interaction
         private void LandAfterThrow(Vector3 impactCenter, float scale)
         {
             isThrown = false;
+            ChemicalBreak chemicalBreak = GetComponent<ChemicalBreak>();
+
+            if (chemicalBreak != null)
+            {
+                chemicalBreak.Break(impactCenter);
+                return;
+            }
             float checkTopY = impactCenter.y + propExtents.y + (0.6f * scale);
             float surfaceY = FindHighestSupportSurfaceY(impactCenter.x, impactCenter.z, checkTopY, scale);
 

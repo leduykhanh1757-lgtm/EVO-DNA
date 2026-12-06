@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.Systems;
 using EvoDNA.UI;
+using System.Collections;
 
 namespace EvoDNA.Player
 {
@@ -9,6 +10,7 @@ namespace EvoDNA.Player
     {
         [Header("Unlock State (Phải nhặt trong phòng mới dùng được)")]
         [SerializeField] private bool hasFlashlight = false;
+        [SerializeField] private bool hasUVUpgrade = false;
 
         [Header("References")]
         [SerializeField] private Light spotLight;
@@ -22,14 +24,36 @@ namespace EvoDNA.Player
 
         private bool isFlashlightOn;
         private bool isUVMode;
+        private FlashlightBattery battery;
+
+        [Header("Battery Flicker Settings")]
+        [SerializeField] private int flickerCount = 3;
+        [SerializeField] private float flickerInterval = 0.15f;
+
+        private bool isFlickering = false;
+        [Header("Flashlight Audio")]
+        [SerializeField] private AudioClip switchSound;
+        [SerializeField] private AudioClip depletedSound;
+        [SerializeField] private float audioVolume = 0.7f;
+
+        private AudioSource flashlightAudioSource;
 
         public bool HasFlashlight => hasFlashlight;
+        public bool HasUVUpgrade => hasUVUpgrade;
         public bool IsFlashlightOn => hasFlashlight && isFlashlightOn;
-        public bool IsUVMode => isUVMode;
+        public bool IsUVMode => hasUVUpgrade && isUVMode;
 
         private void Awake()
         {
-            isFlashlightOn = hasFlashlight;
+            battery = GetComponent<FlashlightBattery>();
+
+            flashlightAudioSource = gameObject.AddComponent<AudioSource>();
+            flashlightAudioSource.playOnAwake = false;
+            flashlightAudioSource.loop = false;
+            flashlightAudioSource.spatialBlend = 0f;
+
+            isFlashlightOn = false;
+
             EnsureSpotLight();
             ApplyLightState();
         }
@@ -37,10 +61,24 @@ namespace EvoDNA.Player
         public void UnlockFlashlight()
         {
             hasFlashlight = true;
-            isFlashlightOn = true;
+            isFlashlightOn = false;
+
             EnsureSpotLight();
             ApplyLightState();
-            GameHUDManager.Instance.ShowNotification("Đã nhặt Đèn Pin! Bấm [Q] Bật/Tắt  |  [U] Đèn UV", 2.4f);
+        }
+
+        public bool UnlockUVUpgrade()
+        {
+            if (!hasFlashlight || hasUVUpgrade)
+            {
+                return false;
+            }
+
+            hasUVUpgrade = true;
+
+            GameHUDManager.Instance.ShowNotification("Đã nâng cấp đèn pin! Mở khóa chế độ UV [V]", 4.0f);
+
+            return true;
         }
 
         private void EnsureSpotLight()
@@ -71,40 +109,134 @@ namespace EvoDNA.Player
 
         private void Update()
         {
-            Keyboard kb = Keyboard.current;
-            if (kb == null)
+            // Tự động lắp pin khi đã sở hữu đèn pin
+            if (hasFlashlight && battery != null && !battery.HasEnergy)
             {
-                return;
+                battery.TryInstallBattery();
             }
 
-            if (GameHUDManager.IsAnyOverlayPopupOpen) return;
-
-            // Phím Q: Bật / Tắt đèn pin theo đúng GDD
-            if (kb.qKey.wasPressedThisFrame)
+            // Tiêu hao năng lượng khi đèn đang bật
+            if (isFlashlightOn && !isFlickering)
             {
-                if (!hasFlashlight)
+                if (battery == null || !battery.DrainBattery(isUVMode, Time.deltaTime))
                 {
-                    GameHUDManager.Instance.ShowNotification("Bạn chưa có Đèn Pin! Hãy tìm và nhặt Đèn Pin trong phòng.", 2.0f);
-                    return;
+                    StartCoroutine(BatteryDepletedFlicker());
+                }
+            }
+
+            Keyboard kb = Keyboard.current;
+
+            if (kb != null && !GameHUDManager.IsAnyOverlayPopupOpen && !isFlickering)
+            {
+                // Phím Q: Bật / Tắt đèn pin
+                if (kb.qKey.wasPressedThisFrame)
+                {
+                    if (!hasFlashlight)
+                    {
+                        GameHUDManager.Instance.ShowNotification("Bạn chưa có Đèn Pin!", 2.0f);
+                    }
+                    else if (isFlashlightOn)
+                    {
+                        isFlashlightOn = false;
+                        ApplyLightState();
+                        PlayFlashlightSound(switchSound);
+
+                        GameHUDManager.Instance.ShowNotification("Đèn pin [Q]: TẮT", 1.2f);
+                    }
+                    else if (battery == null ||
+                             !battery.TryInstallBattery())
+                    {
+                        GameHUDManager.Instance.ShowNotification("Đèn pin chưa có năng lượng! Hãy nhặt viên pin, hệ thống sẽ tự động lắp pin.", 4.0f);
+                    }
+                    else
+                    {
+                        isFlashlightOn = true;
+                        ApplyLightState();
+                        PlayFlashlightSound(switchSound);
+
+                        GameHUDManager.Instance.ShowNotification("Đèn pin [Q]: BẬT", 1.2f);
+                    }
                 }
 
-                isFlashlightOn = !isFlashlightOn;
-                ApplyLightState();
-                GameHUDManager.Instance.ShowNotification(isFlashlightOn ? "Đèn pin [Q]: BẬT" : "Đèn pin [Q]: TẮT", 1.2f);
+                // Chuyển chế độ thường / UV
+                if (kb.vKey.wasPressedThisFrame)
+                {
+                    if (!hasFlashlight)
+                    {
+                        GameHUDManager.Instance.ShowNotification("Bạn chưa có Đèn Pin!", 2.0f);
+                    }
+                    else if (!hasUVUpgrade)
+                    {
+                        GameHUDManager.Instance.ShowNotification("Đèn pin chưa được nâng cấp UV!", 2.5f);
+                    }
+                    else if (!isFlashlightOn)
+                    {
+                        GameHUDManager.Instance.ShowNotification("Hãy bật đèn pin [Q] trước!", 2.0f);
+                    }
+                    else
+                    {
+                        isUVMode = !isUVMode;
+                        ApplyLightState();
+                        PlayFlashlightSound(switchSound);
+
+                        GameHUDManager.Instance.ShowNotification(isUVMode ? "Chế độ Đèn UV [V]: BẬT" : "Chế độ Đèn Pin Thường [V]", 1.2f);
+                    }
+                }
             }
 
-            // Phím U: Chuyển chế độ Đèn UV để soi quái tàng hình (Infiltrator Tầng 2)
-            if (kb.uKey.wasPressedThisFrame && hasFlashlight && isFlashlightOn)
-            {
-                isUVMode = !isUVMode;
-                ApplyLightState();
-                GameHUDManager.Instance.ShowNotification(isUVMode ? "Chế độ Đèn UV [U]: BẬT" : "Chế độ Đèn Pin Thường [U]", 1.2f);
-            }
-
+            // Cập nhật trạng thái UV cho hệ thống quái vật
             if (spotLight != null)
             {
-                bool uvActive = hasFlashlight && isFlashlightOn && isUVMode;
-                GameEvents.RaiseUVLightUpdated(uvActive, spotLight.transform, spotLight.range, spotLight.spotAngle);
+                bool uvActive = hasFlashlight &&
+                                isFlashlightOn &&
+                                isUVMode &&
+                                spotLight.enabled;
+
+                GameEvents.RaiseUVLightUpdated(
+                    uvActive,
+                    spotLight.transform,
+                    spotLight.range,
+                    spotLight.spotAngle);
+            }
+        }
+
+        private IEnumerator BatteryDepletedFlicker()
+        {
+            isFlickering = true;
+            PlayFlashlightSound(depletedSound);
+
+            // Chập chờn 3 lần
+            for (int i = 0; i < flickerCount; i++)
+            {
+                if (spotLight != null)
+                {
+                    spotLight.enabled = false;
+                }
+
+                yield return new WaitForSeconds(flickerInterval);
+
+                if (spotLight != null)
+                {
+                    spotLight.enabled = true;
+                }
+
+                yield return new WaitForSeconds(flickerInterval);
+            }
+
+            // Tắt đèn hoàn toàn
+            isFlashlightOn = false;
+            isFlickering = false;
+
+            ApplyLightState();
+
+            GameHUDManager.Instance.ShowNotification("Đèn pin đã hết pin!", 2.0f);
+        }
+
+        private void PlayFlashlightSound(AudioClip clip)
+        {
+            if (flashlightAudioSource != null && clip != null)
+            {
+                flashlightAudioSource.PlayOneShot(clip, audioVolume);
             }
         }
 

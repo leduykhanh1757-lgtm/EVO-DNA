@@ -20,7 +20,8 @@ namespace EvoDNA.Systems
         Handgun = 7,
         Flashlight = 8,
         Wire = 9,
-        USB = 10
+        USB = 10,
+        Battery = 11
     }
 
     [Serializable]
@@ -76,6 +77,10 @@ namespace EvoDNA.Systems
 
         public void AddItem(string itemId, string displayName, ItemCategory category, int amount = 1)
         {
+            if (category == ItemCategory.Battery && !CanAddBattery(amount))
+            {
+                return;
+            }
             if (category == ItemCategory.Medkit && playerHealth != null)
             {
                 playerHealth.AddMedkit(amount);
@@ -198,8 +203,25 @@ namespace EvoDNA.Systems
 
                 if (entry.category == ItemCategory.Flashlight)
                 {
-                    GameHUDManager.Instance.ShowNotification("Đèn Pin đã mở khóa! Đóng túi đồ rồi bấm [Q] bật đèn thường hoặc [U] bật đèn UV.", 3.0f);
-                    return false;
+                    bool hasUV = flashlightController != null &&
+                                 flashlightController.HasUVUpgrade;
+
+                    GameHUDManager.Instance.ShowNotification(
+                        hasUV
+                            ? "[Q] Bật/Tắt đèn | [V] Chuyển UV"
+                            : "[Q] Bật/Tắt đèn | UV chưa được nâng cấp",
+                        5.0f);
+
+                    return true;
+                }
+
+                if (entry.category == ItemCategory.Battery)
+                {
+                    GameHUDManager.Instance.ShowNotification(
+                        "Pin được tự động lắp và thay thế. Thời lượng: 300 giây thường hoặc 150 giây UV.",
+                        5.0f);
+
+                    return true;
                 }
 
                 if (entry.category == ItemCategory.Fuse)
@@ -235,6 +257,43 @@ namespace EvoDNA.Systems
                     return true;
                 }
             }
+            return false;
+        }
+
+        public const int MaxBatteryCount = 3;
+
+        public bool CanAddBattery(int amount = 1)
+        {
+            return amount > 0 &&
+                   GetBatteryCount() + amount <= MaxBatteryCount;
+        }
+
+        public int GetBatteryCount()
+        {
+            int total = 0;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].category == ItemCategory.Battery)
+                {
+                    total += items[i].count;
+                }
+            }
+
+            return total;
+        }
+
+        public bool TryConsumeBattery()
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].category == ItemCategory.Battery
+                    && items[i].count > 0)
+                {
+                    return ConsumeItemCount(items[i].itemId, 1);
+                }
+            }
+
             return false;
         }
 
