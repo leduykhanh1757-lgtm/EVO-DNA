@@ -794,7 +794,7 @@ namespace EvoDNA.UI
             GameObject badgeObj = CreatePanel("BagCountBadge", bagBtnObj.transform, new Vector2(1f, 0.5f), new Vector2(-20f, 0f), new Vector2(30f, 30f), new Color(0.16f, 0.62f, 0.45f, 1f));
             bagBadgeText = CreateText("BadgeText", badgeObj.transform, "0", 16, Color.white, TextAnchor.MiddleCenter);
 
-            // Nút HƯỚNG DẪN [F1] nằm cạnh trái nút Túi đồ
+            // Nút HƯỚNG DẪN [1 / F1] nằm cạnh trái nút Túi đồ
             GameObject helpBtnObj = CreatePanel("Btn_HelpHUD", transform, new Vector2(1f, 1f), new Vector2(-296f, -44f), new Vector2(174f, 56f), new Color(0.11f, 0.14f, 0.2f, 0.92f));
             Button helpBtn = helpBtnObj.AddComponent<Button>();
             helpBtn.onClick.AddListener(ToggleHelpPopup);
@@ -811,7 +811,7 @@ namespace EvoDNA.UI
             hlRt.offsetMax = new Vector2(-6f, 0f);
             Text helpLabel = helpLabelObj.AddComponent<Text>();
             helpLabel.font = defaultFont;
-            helpLabel.text = "HƯỚNG DẪN\n[F1]";
+            helpLabel.text = "HƯỚNG DẪN\n[1 / F1]";
             helpLabel.fontSize = 15;
             helpLabel.fontStyle = FontStyle.Bold;
             helpLabel.color = new Color(1f, 0.94f, 0.72f, 1f);
@@ -872,7 +872,7 @@ namespace EvoDNA.UI
                 "•  [E]  /  [R]                 :  Rút/Cất Dao [E]   |   Rút/Cất Súng [R] (Chuột Trái bắn, Phải nạp)\n" +
                 "•  [H]                           :  Dùng nhanh Hộp thuốc hồi máu (+45 HP)\n" +
                 "•  [Tab hoặc I]             :  Mở / Đóng Túi Đồ góc trên phải\n" +
-                "•  [F1 hoặc ESC]             :  Mở / Đóng bảng Hướng Dẫn này";
+                "•  [1 / F1 hoặc ESC]        :  Mở / Đóng bảng Hướng Dẫn này";
 
             GameObject bodyBox = CreatePanel("GuideBody", helpPopupRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(700f, 445f), new Color(0.08f, 0.11f, 0.16f, 0.9f));
             Text bodyTxt = CreateText("BodyText", bodyBox.transform, guideBody, 20, new Color(0.92f, 0.96f, 1f, 1f), TextAnchor.MiddleLeft);
@@ -881,7 +881,7 @@ namespace EvoDNA.UI
             bRt.offsetMin = new Vector2(24f, 12f);
             bRt.offsetMax = new Vector2(-24f, -12f);
 
-            CreateButton(helpPopupRoot.transform, "ĐÃ HIỂU — ĐÓNG [1 / ESC]", new Vector2(0f, -264f), new Vector2(320f, 46f), CloseAllOverlayPopups, new Color(0.15f, 0.45f, 0.28f, 1f));
+            CreateButton(helpPopupRoot.transform, "ĐÃ HIỂU — ĐÓNG [1 / F1 / ESC]", new Vector2(0f, -264f), new Vector2(320f, 46f), CloseAllOverlayPopups, new Color(0.15f, 0.45f, 0.28f, 1f));
             helpPopupRoot.SetActive(false);
         }
 

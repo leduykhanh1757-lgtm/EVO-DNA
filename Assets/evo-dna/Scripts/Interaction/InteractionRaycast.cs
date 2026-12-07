@@ -81,8 +81,8 @@ namespace EvoDNA.Interaction
                 return;
             } 
 
-            // Phím 1: Mở / Đóng Bảng Hướng Dẫn Điều Khiển
-            if ((kb.f1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) && !DoorController.IsPasscodePopupOpen)
+            // Phím 1 hoặc F1: Mở / Đóng Bảng Hướng Dẫn Điều Khiển
+            if ((kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame || kb.f1Key.wasPressedThisFrame) && !DoorController.IsPasscodePopupOpen)
             {
                 UpdateItemHighlight(null);
                 GameHUDManager.Instance.ToggleHelpPopup();
