@@ -21,7 +21,9 @@ namespace EvoDNA.Systems
         Flashlight = 8,
         Wire = 9,
         USB = 10,
-        Battery = 11
+        Battery = 11,
+        Bandage = 12,
+        Ammo = 13
     }
 
     [Serializable]
@@ -33,10 +35,28 @@ namespace EvoDNA.Systems
         public int count;
     }
 
+    [Serializable]
+    public struct CollectedDocument
+    {
+        public string documentId;
+        public string title;
+        public string content;
+    }
+
     public class InventoryManager : MonoBehaviour
     {
-        [Header("Collected Items in Bag")]
+        public const int MaxHotbarSlots = 9;
+        public const int MaxBatteryCount = 3;
+        public const int MaxMedkitCount = 3;
+        public const int MaxBandageCount = 3;
+        public const int MaxChemicalCount = 2;
+        public const int MaxAmmoCount = 18;
+
+        [Header("Collected Items in 9-Slot Hotbar (GDD)")]
         [SerializeField] private List<InventoryEntry> items = new List<InventoryEntry>();
+
+        [Header("Collected Documents / Lore (Không chiếm 9 ô chính)")]
+        [SerializeField] private List<CollectedDocument> documents = new List<CollectedDocument>();
 
         private readonly Dictionary<string, Stack<DraggableProp>> storedPropInstances = new Dictionary<string, Stack<DraggableProp>>();
         private List<InventoryEntry> savedCheckpointItems = new List<InventoryEntry>();
@@ -45,9 +65,12 @@ namespace EvoDNA.Systems
         private HandgunWeapon handgunWeapon;
         private FlashlightController flashlightController;
 
+        public int SelectedHotbarIndex { get; private set; } = -1;
+
         public event Action OnInventoryChanged;
 
         public IReadOnlyList<InventoryEntry> Items => items;
+        public IReadOnlyList<CollectedDocument> Documents => documents;
 
         public int TotalItemCount
         {
@@ -75,15 +98,42 @@ namespace EvoDNA.Systems
             NotifyChanged();
         }
 
+        public bool CanAddItem(string itemId, ItemCategory category, int amount = 1)
+        {
+            if (amount <= 0) return false;
+            if (category == ItemCategory.Battery && !CanAddBattery(amount)) return false;
+            if (category == ItemCategory.Medkit && GetCategoryCount(ItemCategory.Medkit) + amount > MaxMedkitCount) return false;
+            if (category == ItemCategory.Bandage && GetCategoryCount(ItemCategory.Bandage) + amount > MaxBandageCount) return false;
+            if (category == ItemCategory.Chemical && GetCategoryCount(ItemCategory.Chemical) + amount > MaxChemicalCount) return false;
+            if (category == ItemCategory.Ammo && GetCategoryCount(ItemCategory.Ammo) + amount > MaxAmmoCount) return false;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].itemId == itemId) return true;
+            }
+
+            return items.Count < MaxHotbarSlots;
+        }
+
         public void AddItem(string itemId, string displayName, ItemCategory category, int amount = 1)
         {
-            if (category == ItemCategory.Battery && !CanAddBattery(amount))
+            if (!CanAddItem(itemId, category, amount))
             {
+                GameHUDManager.Instance.ShowNotification("Hành trang đã đầy hoặc đạt giới hạn vật phẩm này!", 2.2f);
                 return;
             }
+
             if (category == ItemCategory.Medkit && playerHealth != null)
             {
                 playerHealth.AddMedkit(amount);
+            }
+            else if (category == ItemCategory.Bandage && playerHealth != null)
+            {
+                playerHealth.AddBandage(amount);
+            }
+            else if (category == ItemCategory.Ammo && handgunWeapon != null)
+            {
+                handgunWeapon.AddAmmo(amount);
             }
             else if (category == ItemCategory.Knife && knifeWeapon != null)
             {
@@ -124,11 +174,58 @@ namespace EvoDNA.Systems
             NotifyChanged();
         }
 
+        public void AddDocument(string docId, string title, string content)
+        {
+            if (string.IsNullOrEmpty(docId)) return;
+
+            for (int i = 0; i < documents.Count; i++)
+            {
+                if (string.Equals(documents[i].documentId, docId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+
+            documents.Add(new CollectedDocument
+            {
+                documentId = docId,
+                title = title,
+                content = content
+            });
+
+            GameEvents.RaiseDocumentCollected(docId, title);
+            NotifyChanged();
+        }
+
+        public bool HasDocument(string docId)
+        {
+            for (int i = 0; i < documents.Count; i++)
+            {
+                if (string.Equals(documents[i].documentId, docId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void SetSelectedHotbarIndex(int slotIndex)
+        {
+            SelectedHotbarIndex = Mathf.Clamp(slotIndex, -1, MaxHotbarSlots - 1);
+            NotifyChanged();
+        }
+
         public void StoreCarriedProp(DraggableProp prop)
         {
             if (prop == null) return;
 
             string id = prop.ItemId;
+            if (!CanAddItem(id, prop.Category, 1))
+            {
+                GameHUDManager.Instance.ShowNotification("Hành trang 9 ô đã đầy!", 2.0f);
+                return;
+            }
+
             if (!storedPropInstances.TryGetValue(id, out Stack<DraggableProp> stack))
             {
                 stack = new Stack<DraggableProp>();
@@ -156,6 +253,30 @@ namespace EvoDNA.Systems
             return prop;
         }
 
+        public DraggableProp TryTakeSelectedThrowableProp()
+        {
+            if (SelectedHotbarIndex >= 0 && SelectedHotbarIndex < items.Count)
+            {
+                string id = items[SelectedHotbarIndex].itemId;
+                if (HasStoredPropInstance(id))
+                {
+                    return TakeOutStoredProp(id);
+                }
+            }
+
+            // Nếu ô đang chọn không phải đồ ném, tự tìm bình hóa chất / chai lọ đầu tiên trong túi
+            for (int i = 0; i < items.Count; i++)
+            {
+                if ((items[i].category == ItemCategory.Chemical || items[i].category == ItemCategory.Tool) &&
+                    HasStoredPropInstance(items[i].itemId))
+                {
+                    return TakeOutStoredProp(items[i].itemId);
+                }
+            }
+
+            return null;
+        }
+
         public bool TryUseItemFromBag(string itemId, out DraggableProp retrievedProp)
         {
             retrievedProp = null;
@@ -164,69 +285,82 @@ namespace EvoDNA.Systems
             {
                 if (items[i].itemId != itemId || items[i].count <= 0) continue;
 
+                SelectedHotbarIndex = i;
                 InventoryEntry entry = items[i];
 
-                // Nếu là Hộp Thuốc -> Hồi máu trực tiếp
+                // Bộ sơ cứu (+50 HP, 3s)
                 if (entry.category == ItemCategory.Medkit && playerHealth != null)
                 {
-                    if (playerHealth.TryHeal())
-                    {
-                        ConsumeItemCount(itemId, 1);
-                        return true;
-                    }
-
-                    GameHUDManager.Instance.ShowNotification("Máu đã đầy hoặc đang bị quái tấn công!", 1.8f);
-                    return false;
+                    return playerHealth.TryHealSpecific(useMedkit: true);
                 }
 
-                // Nếu là vật thể 3D cất từ màn chơi (Bình gas, Lọ hóa chất, Ghế...) -> Lấy ra tay lại
+                // Băng gạc (+25 HP, 1.5s)
+                if (entry.category == ItemCategory.Bandage && playerHealth != null)
+                {
+                    return playerHealth.TryHealSpecific(useMedkit: false);
+                }
+
+                // Dao sinh tồn -> Rút / Cất
+                if (entry.category == ItemCategory.Knife && knifeWeapon != null)
+                {
+                    knifeWeapon.ToggleEquip();
+                    NotifyChanged();
+                    return true;
+                }
+
+                // Súng lục -> Rút / Cất
+                if (entry.category == ItemCategory.Handgun && handgunWeapon != null)
+                {
+                    handgunWeapon.ToggleEquip();
+                    NotifyChanged();
+                    return true;
+                }
+
+                // Vật thể 3D cất từ màn chơi (Bình hóa chất, chai lọ...) -> Lấy ra tay
                 if (HasStoredPropInstance(itemId))
                 {
                     retrievedProp = TakeOutStoredProp(itemId);
                     if (retrievedProp != null)
                     {
-                        GameHUDManager.Instance.ShowNotification($"Đã lấy {entry.displayName} ra tay.", 1.5f);
+                        GameHUDManager.Instance.ShowNotification($"Đã lấy {entry.displayName} ra tay ([G] Ném | [E] Đặt xuống).", 1.8f);
                         return true;
                     }
                 }
 
-                // Nếu là USB dữ liệu -> Xem thông tin giải mã & kích hoạt manh mối nhiệm vụ
+                // USB dữ liệu -> Xem thông tin giải mã & lưu vào mục Tài liệu
                 if (entry.category == ItemCategory.USB)
                 {
                     bool hasFuse = HasCategory(ItemCategory.Fuse) || HasItem("item_fuse");
                     QuestManager.Instance.OnReadUsbClue(hasFuse);
-                    GameHUDManager.Instance.ShowNotification(
-                        "[USB Dữ Liệu] Ghi chú giải mã: Mã phòng khóa từ '97805' | Cần lắp Cầu Chì Tầng 1 để cấp điện cho toàn bộ Electric Door!",
-                        5.0f);
+                    string usbBody = "DỮ LIỆU TRÍCH XUẤT TỪ USB BẢO MẬT\n\n" +
+                                     "- Mã mở khóa cửa phòng thí nghiệm sơ cấp: 97805\n" +
+                                     "- Hệ thống Cửa Điện Tầng 1 đã bị ngắt mạch an toàn. Cần tìm Hộp Cầu Chì và nối lại mạch màu trực tiếp tại Cửa Điện để khôi phục hoạt động.";
+                    AddDocument("doc_usb_security", "Dữ Liệu USB Bảo Mật", usbBody);
+                    GameHUDManager.Instance.OpenDocumentViewer("Dữ Liệu USB Bảo Mật", usbBody);
                     return false;
                 }
 
                 if (entry.category == ItemCategory.Flashlight)
                 {
-                    bool hasUV = flashlightController != null &&
-                                 flashlightController.HasUVUpgrade;
-
+                    bool hasUV = flashlightController != null && flashlightController.HasUVUpgrade;
                     GameHUDManager.Instance.ShowNotification(
-                        hasUV
-                            ? "[Q] Bật/Tắt đèn | [V] Chuyển UV"
-                            : "[Q] Bật/Tắt đèn | UV chưa được nâng cấp",
-                        5.0f);
-
+                        hasUV ? "[Q] Bật/Tắt đèn pin | [V] Chuyển chế độ UV" : "[Q] Bật/Tắt đèn pin | UV chưa được nâng cấp",
+                        3.5f);
+                    NotifyChanged();
                     return true;
                 }
 
                 if (entry.category == ItemCategory.Battery)
                 {
                     GameHUDManager.Instance.ShowNotification(
-                        "Pin được tự động lắp và thay thế. Thời lượng: 300 giây thường hoặc 150 giây UV.",
-                        5.0f);
-
+                        "Pin được tự động lắp khi bật đèn pin. Thời lượng: 180s đèn thường hoặc 90s đèn UV.",
+                        3.5f);
                     return true;
                 }
 
                 if (entry.category == ItemCategory.Fuse)
                 {
-                    GameHUDManager.Instance.ShowNotification("Hộp Cầu Chì: Mang lại gần Cửa Điện (Electric Door) rồi bấm [F] để gắn & giải đố nối dây màu!", 3.5f);
+                    GameHUDManager.Instance.ShowNotification("Hộp Cầu Chì: Mang lại gần Cửa Điện (Electric Door) rồi bấm [E] để gắn & giải đố nối dây màu!", 3.2f);
                     return false;
                 }
 
@@ -234,6 +368,18 @@ namespace EvoDNA.Systems
                 return false;
             }
 
+            return false;
+        }
+
+        public bool ConsumeFirstOfCategory(ItemCategory category)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].category == category && items[i].count > 0)
+                {
+                    return ConsumeItemCount(items[i].itemId, 1);
+                }
+            }
             return false;
         }
 
@@ -260,53 +406,37 @@ namespace EvoDNA.Systems
             return false;
         }
 
-        public const int MaxBatteryCount = 3;
-
-        public bool CanAddBattery(int amount = 1)
-        {
-            return amount > 0 &&
-                   GetBatteryCount() + amount <= MaxBatteryCount;
-        }
-
-        public int GetBatteryCount()
+        public int GetCategoryCount(ItemCategory category)
         {
             int total = 0;
-
             for (int i = 0; i < items.Count; i++)
             {
-                if (items[i].category == ItemCategory.Battery)
+                if (items[i].category == category)
                 {
                     total += items[i].count;
                 }
             }
-
             return total;
+        }
+
+        public bool CanAddBattery(int amount = 1)
+        {
+            return amount > 0 && GetBatteryCount() + amount <= MaxBatteryCount;
+        }
+
+        public int GetBatteryCount()
+        {
+            return GetCategoryCount(ItemCategory.Battery);
         }
 
         public bool TryConsumeBattery()
         {
-            for (int i = 0; i < items.Count; i++)
-            {
-                if (items[i].category == ItemCategory.Battery
-                    && items[i].count > 0)
-                {
-                    return ConsumeItemCount(items[i].itemId, 1);
-                }
-            }
-
-            return false;
+            return ConsumeFirstOfCategory(ItemCategory.Battery);
         }
 
         public bool HasCategory(ItemCategory targetCategory)
         {
-            for (int i = 0; i < items.Count; i++)
-            {
-                if (items[i].count > 0 && items[i].category == targetCategory)
-                {
-                    return true;
-                }
-            }
-            return false;
+            return GetCategoryCount(targetCategory) > 0;
         }
 
         public bool HasItem(string itemKey)

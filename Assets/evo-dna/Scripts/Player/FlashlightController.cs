@@ -109,6 +109,11 @@ namespace EvoDNA.Player
 
         private void Update()
         {
+            if (GameFlowManager.IsGameplayBlocked)
+            {
+                return;
+            }
+
             // Tự động lắp pin khi đã sở hữu đèn pin
             if (hasFlashlight && battery != null && !battery.HasEnergy)
             {

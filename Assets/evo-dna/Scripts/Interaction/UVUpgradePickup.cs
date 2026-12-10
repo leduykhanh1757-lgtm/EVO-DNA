@@ -11,7 +11,7 @@ namespace EvoDNA.Interaction
 
         public string GetInteractPrompt()
         {
-            return $"[F] Nhặt {displayName}";
+            return $"[E] Nhặt {displayName}";
         }
 
         public void Interact(GameObject interactor)

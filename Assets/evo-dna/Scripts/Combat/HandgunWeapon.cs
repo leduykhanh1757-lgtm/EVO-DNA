@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.AI;
 using EvoDNA.Interaction;
+using EvoDNA.Player;
 using EvoDNA.Systems;
 using EvoDNA.UI;
 
@@ -9,32 +10,43 @@ namespace EvoDNA.Combat
 {
     public class HandgunWeapon : MonoBehaviour
     {
-        [Header("Unlock State (Phải nhặt trong phòng mới dùng được)")]
+        public const int MaxReserveAmmo = 18;
+
+        [Header("Unlock State (Phải nhặt mới dùng được)")]
         [SerializeField] private bool hasHandgun = false;
 
-        [Header("Handgun Rules (GDD: Limited Ammo, R Equip, LMB Shoot, RMB Reload)")]
-        [SerializeField] private int clipCapacity = 7;
-        [SerializeField] private int currentClipAmmo = 7;
-        [SerializeField] private int reserveAmmo = 14;
-        [SerializeField] private float bulletDamage = 35f;
-        [SerializeField] private float fireRange = 35f;
-        [SerializeField] private float fireCooldown = 0.28f;
-        [SerializeField] private float reloadDuration = 1.15f;
+        [Header("Handgun Rules (GDD Table 6.5: F Equip, R Reload 2s, LMB Shoot, RMB Aim, 6-round clip)")]
+        [SerializeField] private int clipCapacity = 6;
+        [SerializeField] private int currentClipAmmo = 6;
+        [SerializeField] private int reserveAmmo = 12;
+        [SerializeField] private float bulletDamage = 25f;
+        [SerializeField] private float fireRange = 30f;
+        [SerializeField] private float fireCooldown = 0.8f;
+        [SerializeField] private float reloadDuration = 2.0f;
+        [SerializeField] private float gunfireNoiseRadius = 30f;
 
-        [Header("First-Person Viewmodel")]
+        [Header("First-Person Viewmodel & ADS")]
         [SerializeField] private Transform cameraTransform;
         [SerializeField] private GameObject handgunPrefab;
         [SerializeField] private Vector3 hipLocalPos = new Vector3(0.24f, -0.22f, 0.46f);
+        [SerializeField] private Vector3 aimLocalPos = new Vector3(0.06f, -0.15f, 0.36f);
         [SerializeField] private Vector3 hipLocalEuler = new Vector3(0f, 0f, 0f);
         [SerializeField] private Vector3 hipLocalScale = new Vector3(1.1f, 1.1f, 1.1f);
+        [SerializeField] private float normalFov = 60f;
+        [SerializeField] private float aimFov = 46f;
 
         private InteractionRaycast interactionRaycast;
+        private FirstPersonController fpController;
+        private PlayerHealth playerHealth;
+        private DNAAbilitySystem dnaSystem;
         private KnifeWeapon knifeWeapon;
+        private Camera mainCamera;
         private GameObject handgunInstance;
         private SimpleShoot simpleShoot;
 
         private bool isEquipped;
         private bool isReloading;
+        private bool isAiming;
         private float lastFireTime;
         private float reloadTimer;
         private float recoilOffset;
@@ -47,6 +59,9 @@ namespace EvoDNA.Combat
         private void Awake()
         {
             interactionRaycast = GetComponent<InteractionRaycast>();
+            fpController = GetComponent<FirstPersonController>();
+            playerHealth = GetComponent<PlayerHealth>();
+            dnaSystem = GetComponent<DNAAbilitySystem>();
             knifeWeapon = GetComponent<KnifeWeapon>();
 
             if (cameraTransform == null && Camera.main != null)
@@ -56,10 +71,14 @@ namespace EvoDNA.Combat
 
             if (cameraTransform != null)
             {
-                Camera cam = cameraTransform.GetComponent<Camera>();
-                if (cam != null && cam.nearClipPlane > 0.05f)
+                mainCamera = cameraTransform.GetComponent<Camera>();
+                if (mainCamera != null)
                 {
-                    cam.nearClipPlane = 0.05f;
+                    normalFov = mainCamera.fieldOfView;
+                    if (mainCamera.nearClipPlane > 0.05f)
+                    {
+                        mainCamera.nearClipPlane = 0.05f;
+                    }
                 }
             }
 
@@ -69,10 +88,7 @@ namespace EvoDNA.Combat
 
         private void EnsureHandgunViewmodel()
         {
-            if (cameraTransform == null)
-            {
-                return;
-            }
+            if (cameraTransform == null) return;
 
             Transform existing = cameraTransform.Find("FPS_Handgun_M1911");
             if (existing != null)
@@ -101,14 +117,22 @@ namespace EvoDNA.Combat
                 Collider[] cols = handgunInstance.GetComponentsInChildren<Collider>();
                 for (int i = 0; i < cols.Length; i++)
                 {
-                    if (cols[i] != null)
-                    {
-                        cols[i].enabled = false;
-                    }
+                    if (cols[i] != null) cols[i].enabled = false;
                 }
 
                 simpleShoot = handgunInstance.GetComponentInChildren<SimpleShoot>();
             }
+        }
+
+        public void ToggleEquip()
+        {
+            if (!hasHandgun)
+            {
+                GameHUDManager.Instance.ShowNotification("Bạn chưa có Súng Lục! Hãy tìm và nhặt Súng.", 2.0f);
+                return;
+            }
+
+            SetEquipped(!isEquipped);
         }
 
         public void SetEquipped(bool equippedState)
@@ -117,6 +141,8 @@ namespace EvoDNA.Combat
             if (!isEquipped)
             {
                 isReloading = false;
+                isAiming = false;
+                if (mainCamera != null) mainCamera.fieldOfView = normalFov;
             }
 
             if (handgunInstance != null)
@@ -137,55 +163,54 @@ namespace EvoDNA.Combat
             hasHandgun = true;
             if (bonusReserveAmmo > 0)
             {
-                reserveAmmo += bonusReserveAmmo;
+                reserveAmmo = Mathf.Min(MaxReserveAmmo, reserveAmmo + bonusReserveAmmo);
             }
             SetEquipped(true);
-            GameHUDManager.Instance.ShowNotification($"Đã nhặt Súng Lục M1911! Bấm [R] Rút/Cất  |  [Chuột Trái] Bắn ({currentClipAmmo}/{reserveAmmo})", 2.6f);
+            GameHUDManager.Instance.ShowNotification($"Đã nhặt Súng Lục! [F] Rút/Cất | [Chuột Trái] Bắn | [R] Nạp đạn ({currentClipAmmo}/{reserveAmmo})", 2.8f);
         }
 
         public void AddAmmo(int amount)
         {
-            reserveAmmo += Mathf.Max(0, amount);
-            GameHUDManager.Instance.ShowNotification($"+{amount} Đạn súng lục (Dự trữ: {reserveAmmo})");
+            reserveAmmo = Mathf.Min(MaxReserveAmmo, reserveAmmo + Mathf.Max(0, amount));
+            GameHUDManager.Instance.ShowNotification($"+{amount} Đạn súng lục (Dự trữ: {reserveAmmo}/{MaxReserveAmmo})", 2.0f);
             RefreshWeaponHUD();
         }
 
         private void Update()
         {
+            if (GameFlowManager.IsGameplayBlocked) return;
+
             Keyboard kb = Keyboard.current;
             Mouse mouse = Mouse.current;
-            if (kb == null || mouse == null)
-            {
-                return;
-            }
+            if (kb == null || mouse == null) return;
 
-            if (DoorController.IsPasscodePopupOpen ||
-                GameHUDManager.IsAnyOverlayPopupOpen ||
-                (interactionRaycast != null && (interactionRaycast.IsCarryingProp || interactionRaycast.IsPlayerHiding)))
-            {
-                return;
-            }
+            bool blockedState = DoorController.IsPasscodePopupOpen ||
+                                GameHUDManager.IsAnyOverlayPopupOpen ||
+                                (playerHealth != null && (playerHealth.IsDead || playerHealth.IsHealing)) ||
+                                (fpController != null && (fpController.IsHidden || fpController.IsDraggingHeavyProp)) ||
+                                (interactionRaycast != null && (interactionRaycast.IsCarryingProp || interactionRaycast.IsPlayerHiding || interactionRaycast.IsAbsorbingDNA));
 
-            // Phím R: Trang bị / Cất súng
-            if (kb.rKey.wasPressedThisFrame)
+            if (blockedState)
             {
-                if (!hasHandgun)
+                if (isEquipped && fpController != null && (fpController.IsHidden || fpController.IsDraggingHeavyProp))
                 {
-                    GameHUDManager.Instance.ShowNotification("Bạn chưa có Súng Lục! Hãy tìm và nhặt Súng trong phòng.", 2.0f);
-                    return;
+                    SetEquipped(false);
                 }
-
-                SetEquipped(!isEquipped);
                 return;
             }
 
-            if (!isEquipped)
+            // GDD Bảng 3.1: Phím F để Trang bị / Cất súng
+            if (kb.fKey.wasPressedThisFrame)
             {
+                ToggleEquip();
                 return;
             }
+
+            if (!isEquipped) return;
 
             if (isReloading)
             {
+                isAiming = false;
                 reloadTimer -= Time.deltaTime;
                 if (reloadTimer <= 0f)
                 {
@@ -195,16 +220,21 @@ namespace EvoDNA.Combat
                 return;
             }
 
-            // Chuột phải (Right Click): Nạp đạn
-            if (mouse.rightButton.wasPressedThisFrame)
+            // GDD Bảng 3.1: Phím R để nạp đạn (2 giây)
+            if (kb.rKey.wasPressedThisFrame)
             {
                 TryStartReload();
                 UpdateViewmodelTransform();
                 return;
             }
 
-            // Chuột trái (Left Click): Bắn súng
-            if (mouse.leftButton.wasPressedThisFrame && Time.time - lastFireTime >= fireCooldown)
+            // GDD Bảng 3.1: Giữ Chuột Phải để ngắm súng
+            isAiming = mouse.rightButton.isPressed;
+
+            // GDD: Không thể bắn khi đang chạy nhanh hoặc đang giữ hấp thụ DNA
+            bool isSprinting = fpController != null && fpController.IsSprinting;
+            bool lookingAtDeadMonster = interactionRaycast != null && interactionRaycast.IsAimingAtAbsorbableMonster;
+            if (!isSprinting && !lookingAtDeadMonster && mouse.leftButton.wasPressedThisFrame && Time.time - lastFireTime >= fireCooldown)
             {
                 TryFire();
             }
@@ -218,33 +248,34 @@ namespace EvoDNA.Combat
             {
                 if (reserveAmmo > 0)
                 {
-                    GameHUDManager.Instance.ShowNotification("Hết đạn trong băng! Bấm [Chuột Phải] để nạp đạn");
+                    GameHUDManager.Instance.ShowNotification("Hết đạn trong băng! Bấm [R] để nạp đạn.", 2.0f);
                 }
                 else
                 {
-                    GameHUDManager.Instance.ShowNotification("Đã cạn sạch đạn súng lục!");
+                    GameHUDManager.Instance.ShowNotification("Đã cạn sạch đạn súng lục!", 2.0f);
                 }
                 return;
             }
+
+            // Hủy tàng hình ngay lập tức khi nổ súng (GDD Bảng 6.4)
+            if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
 
             lastFireTime = Time.time;
             currentClipAmmo--;
             recoilOffset = 1f;
             RefreshWeaponHUD();
 
-            float scale = Mathf.Max(1f, transform.localScale.y);
+            float scale = Mathf.Max(0.5f, transform.localScale.y);
 
-            // 1. Hiệu ứng giật slide, lửa đầu nòng, văng vỏ đạn (Object Pooled)
             if (simpleShoot != null)
             {
                 simpleShoot.TriggerFireEffect(scale);
             }
 
-            // 2. Tia bắn chính xác từ tâm ngắm Camera (Hitscan duy nhất chống Double Damage)
             if (cameraTransform != null)
             {
                 Ray ray = new Ray(cameraTransform.position, cameraTransform.forward);
-                if (Physics.SphereCast(ray, 0.2f * scale, out RaycastHit hit, fireRange * scale, ~0, QueryTriggerInteraction.Ignore))
+                if (Physics.SphereCast(ray, 0.16f * scale, out RaycastHit hit, fireRange * scale, ~0, QueryTriggerInteraction.Ignore))
                 {
                     FuseBoxController fuseBox = hit.collider.GetComponentInParent<FuseBoxController>();
                     if (fuseBox != null)
@@ -256,28 +287,31 @@ namespace EvoDNA.Combat
                         MonsterAI monster = hit.collider.GetComponentInParent<MonsterAI>();
                         if (monster != null && !monster.IsDead)
                         {
-                            monster.TakeDamage(bulletDamage);
-                            GameHUDManager.Instance.ShowNotification($"Bắn trúng quái! (-{bulletDamage} HP)");
+                            bool isBackstab = monster.IsUnawareOfPlayer && Vector3.Dot(monster.transform.forward, transform.forward) > 0.25f;
+                            float finalDamage = isBackstab ? bulletDamage * 2f : bulletDamage;
+                            monster.TakeDamage(finalDamage);
+                            string tag = isBackstab ? "ĐÁNH LÉN x2! " : string.Empty;
+                            GameHUDManager.Instance.ShowNotification($"{tag}Bắn trúng quái! (-{Mathf.RoundToInt(finalDamage)} HP)", 1.8f);
                         }
                     }
                 }
             }
 
-            // 3. Tiếng súng nổ lớn thu hút quái vật
-            GameEvents.RaiseNoiseEmitted(transform.position, 18f * scale);
+            // GDD Bảng 6.5: Tiếng súng thu hút quái trong bán kính 30m
+            GameEvents.RaiseNoiseEmitted(transform.position, gunfireNoiseRadius * scale);
         }
 
         private void TryStartReload()
         {
             if (currentClipAmmo >= clipCapacity)
             {
-                GameHUDManager.Instance.ShowNotification("Băng đạn đã đầy!");
+                GameHUDManager.Instance.ShowNotification("Băng đạn đã đầy!", 1.5f);
                 return;
             }
 
             if (reserveAmmo <= 0)
             {
-                GameHUDManager.Instance.ShowNotification("Không còn đạn dự trữ để nạp!");
+                GameHUDManager.Instance.ShowNotification("Không còn đạn dự trữ để nạp!", 1.8f);
                 return;
             }
 
@@ -294,7 +328,7 @@ namespace EvoDNA.Combat
             currentClipAmmo += toLoad;
             reserveAmmo -= toLoad;
             RefreshWeaponHUD();
-            GameHUDManager.Instance.ShowNotification($"Đã nạp đạn! ({currentClipAmmo}/{reserveAmmo})");
+            GameHUDManager.Instance.ShowNotification($"Đã nạp đạn! ({currentClipAmmo}/{reserveAmmo})", 1.8f);
         }
 
         private void RefreshWeaponHUD()
@@ -308,20 +342,18 @@ namespace EvoDNA.Combat
                 return;
             }
 
-            string reloadState = isReloading ? "ĐANG NẠP ĐẠN..." : "[Chuột Trái] Bắn | [Chuột Phải] Nạp | [R] Cất";
-            GameHUDManager.Instance.SetWeaponHUD(true, $"Súng M1911: {currentClipAmmo}/{reserveAmmo} viên  ({reloadState})");
+            string reloadState = isReloading ? "ĐANG NẠP ĐẠN (2s)..." : "[Chuột Trái] Bắn | [Chuột Phải] Ngắm | [R] Nạp | [F] Cất";
+            GameHUDManager.Instance.SetWeaponHUD(true, $"SÚNG LỤC: {currentClipAmmo} / {reserveAmmo}  ({reloadState})");
         }
 
         private void UpdateViewmodelTransform()
         {
-            if (handgunInstance == null)
-            {
-                return;
-            }
+            if (handgunInstance == null) return;
 
             recoilOffset = Mathf.MoveTowards(recoilOffset, 0f, Time.deltaTime * 6.5f);
 
-            Vector3 targetPos = hipLocalPos + new Vector3(0f, recoilOffset * 0.025f, -recoilOffset * 0.06f);
+            Vector3 basePos = isAiming ? aimLocalPos : hipLocalPos;
+            Vector3 targetPos = basePos + new Vector3(0f, recoilOffset * 0.025f, -recoilOffset * 0.06f);
             Vector3 targetEuler = hipLocalEuler + new Vector3(-recoilOffset * 14f, 0f, 0f);
 
             if (isReloading)
@@ -331,8 +363,14 @@ namespace EvoDNA.Combat
                 targetEuler += new Vector3(25f * reloadWave, 0f, 32f * reloadWave);
             }
 
-            handgunInstance.transform.localPosition = Vector3.Lerp(handgunInstance.transform.localPosition, targetPos, Time.deltaTime * 18f);
-            handgunInstance.transform.localRotation = Quaternion.Slerp(handgunInstance.transform.localRotation, Quaternion.Euler(targetEuler), Time.deltaTime * 18f);
+            handgunInstance.transform.localPosition = Vector3.Lerp(handgunInstance.transform.localPosition, targetPos, Time.deltaTime * 16f);
+            handgunInstance.transform.localRotation = Quaternion.Slerp(handgunInstance.transform.localRotation, Quaternion.Euler(targetEuler), Time.deltaTime * 16f);
+
+            if (mainCamera != null)
+            {
+                float targetFov = isAiming ? aimFov : normalFov;
+                mainCamera.fieldOfView = Mathf.Lerp(mainCamera.fieldOfView, targetFov, Time.deltaTime * 12f);
+            }
         }
     }
 }

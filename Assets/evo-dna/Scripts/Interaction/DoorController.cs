@@ -105,6 +105,8 @@ namespace EvoDNA.Interaction
         private bool isBlockedStopped;
         private float currentAngle;
         private float currentSlideProgress; // 0 = đóng, 1 = mở hết
+        private int wrongPasscodeAttempts;
+        private float keypadLockoutEndTime;
 
         private string enteredInput = string.Empty;
         private FirstPersonController cachedPlayer;
@@ -129,6 +131,30 @@ namespace EvoDNA.Interaction
         public void SetAttachedParts(Transform[] parts)
         {
             attachedParts = parts;
+        }
+
+        public bool IsOpen => isOpen;
+        public bool IsLockedForMonster => (requiresFusePower && !IsElectricPowerUnlocked) || (doorType != DoorType.Normal && !isUnlocked);
+
+        /// <summary>
+        /// GDD Bảng 8.12: Quái thường mở được cửa thường nhưng KHÔNG mở được cửa khóa.
+        /// </summary>
+        public bool TryOpenByMonster()
+        {
+            if (IsLockedForMonster) return false;
+            if (isOpen) return true;
+
+            isBlockedStopped = false;
+            isOpen = true;
+            if (pairedDoor != null)
+            {
+                pairedDoor.SyncOpenStateFromPartner(true, isUnlocked);
+            }
+            if (isPlayerInsideTrigger)
+            {
+                RefreshDoorPromptUI();
+            }
+            return true;
         }
 
         public void SyncOpenStateFromPartner(bool openState, bool unlockedState)
@@ -516,6 +542,8 @@ namespace EvoDNA.Interaction
 
         private void Update()
         {
+            if (GameFlowManager.IsGameplayBlocked) return;
+
             UpdateDoorMotion();
 
             if (!isPlayerInsideTrigger) return;
@@ -531,11 +559,15 @@ namespace EvoDNA.Interaction
                 return;
             }
 
-            if (kb.fKey.wasPressedThisFrame)
+            if (kb.eKey.wasPressedThisFrame)
             {
                 // Chống kích hoạt 2 lần trong cùng 1 frame khi Player đứng trong vùng Trigger chồng nhau của Cửa Đôi (Left + Right)
                 if (Time.frameCount == lastDoorInteractFrame) return;
                 lastDoorInteractFrame = Time.frameCount;
+
+                // Hủy tàng hình ngay lập tức khi tương tác mở cửa (GDD Bảng 6.4)
+                DNAAbilitySystem dna = cachedPlayer != null ? cachedPlayer.GetComponent<DNAAbilitySystem>() : null;
+                if (dna != null) dna.CancelCloakOnAction();
 
                 if (requiresFusePower && !IsElectricPowerUnlocked)
                 {
@@ -545,6 +577,12 @@ namespace EvoDNA.Interaction
 
                 if (doorType == DoorType.Passcode && !isUnlocked)
                 {
+                    if (Time.time < keypadLockoutEndTime)
+                    {
+                        float remain = Mathf.Ceil(keypadLockoutEndTime - Time.time);
+                        GameHUDManager.Instance.ShowNotification($"Bàn phím đang bị khóa an ninh! Chờ {remain:0} giây.", 2.0f);
+                        return;
+                    }
                     OpenPasscodePopup();
                 }
                 else if (doorType == DoorType.Keycard && !isUnlocked)
@@ -622,7 +660,7 @@ namespace EvoDNA.Interaction
                     }
 
                     RefreshDoorPromptUI();
-                    GameHUDManager.Instance.ShowNotification("Nối mạch cầu chì thành công! Cửa Điện đã hoạt động — bấm [F] để đóng/mở bình thường.", 3.5f);
+                    GameHUDManager.Instance.ShowNotification("Nối mạch cầu chì thành công! Cửa Điện đã hoạt động — bấm [E] để đóng/mở bình thường.", 3.5f);
                     QuestManager.Instance.OnElectricDoorRestored();
                 },
                 onClosed: RefreshDoorPromptUI);
@@ -640,23 +678,25 @@ namespace EvoDNA.Interaction
             if (requiresFusePower && !IsElectricPowerUnlocked)
             {
                 promptText = HasPlayerFuse(out _)
-                    ? "F : Gắn Hộp Cầu Chì & Giải Đố Mạch Điện"
+                    ? "[E] Gắn Hộp Cầu Chì & Giải Đố Mạch Điện"
                     : "Cửa Điện (Cần tìm & nhặt Hộp Cầu Chì ở Tầng 1)";
             }
             else if (doorType == DoorType.Passcode && !isUnlocked)
             {
-                promptText = "F : Nhập mật mã mở cửa";
+                promptText = Time.time < keypadLockoutEndTime
+                    ? $"Bàn phím tạm khóa ({Mathf.CeilToInt(keypadLockoutEndTime - Time.time)}s)"
+                    : "[E] Nhập mật mã mở cửa";
             }
             else if (doorType == DoorType.Keycard && !isUnlocked)
             {
-                promptText = $"F : Quẹt {requiredKeycardName}";
+                promptText = $"[E] Quẹt {requiredKeycardName}";
             }
             else
             {
                 string action = isOpen ? "Đóng" : "Mở";
                 promptText = motionMode == DoorMotionMode.RotateHinge
-                    ? $"F : {action}"
-                    : $"F : {action} (Cửa trượt)";
+                    ? $"[E] {action} cửa"
+                    : $"[E] {action} (Cửa trượt)";
             }
 
             GameHUDManager.Instance.SetInteractPrompt(promptText);
@@ -1021,6 +1061,7 @@ namespace EvoDNA.Interaction
         {
             if (kb.escapeKey.wasPressedThisFrame)
             {
+                GameFlowManager.ConsumeEscapeThisFrame();
                 ClosePasscodePopup();
                 return;
             }
@@ -1081,6 +1122,7 @@ namespace EvoDNA.Interaction
         {
             if (string.Equals(enteredInput.Trim(), correctPasscode.Trim(), System.StringComparison.Ordinal))
             {
+                wrongPasscodeAttempts = 0;
                 isUnlocked = true;
                 isBlockedStopped = false;
                 isOpen = true;
@@ -1094,8 +1136,25 @@ namespace EvoDNA.Interaction
             }
             else
             {
+                wrongPasscodeAttempts++;
                 enteredInput = string.Empty;
-                GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, "SAI MẬT MÃ! VUI LÒNG THỬ LẠI", new Color(1f, 0.35f, 0.35f, 1f));
+
+                // GDD Bảng 8.3: Nhập sai 3 lần phát còi báo động (bán kính 15m) và khóa bàn phím 10 giây
+                if (wrongPasscodeAttempts >= 3)
+                {
+                    wrongPasscodeAttempts = 0;
+                    keypadLockoutEndTime = Time.time + 10f;
+                    GameEvents.RaiseNoiseEmitted(transform.position, 15f);
+                    ClosePasscodePopup();
+                    GameHUDManager.Instance.ShowNotification("SAI MẬT MÃ 3 LẦN! Còi báo động vang lên (bán kính 15m) — Bàn phím bị khóa 10 giây!", 3.5f);
+                }
+                else
+                {
+                    GameHUDManager.Instance.UpdatePasscodeDisplay(
+                        enteredInput,
+                        $"SAI MẬT MÃ! ({wrongPasscodeAttempts}/3 lần — Sai 3 lần sẽ báo động)",
+                        new Color(1f, 0.35f, 0.35f, 1f));
+                }
             }
         }
 

@@ -32,6 +32,7 @@ namespace EvoDNA.Interaction
         private float defaultFloorY;
 
         private bool isCarried;
+        private bool isHeavyDragging;
         private bool isThrown;
         private Vector3 throwVelocity;
         private float throwTimer;
@@ -43,6 +44,7 @@ namespace EvoDNA.Interaction
         private readonly Collider[] overlapHits = new Collider[16];
 
         public bool IsCarried => isCarried;
+        public bool IsHeavyDragging => isHeavyDragging;
         public string PropName => propName;
         public bool CanStoreInInventory => canStoreInInventory;
         public ItemCategory Category => itemCategory;
@@ -148,14 +150,48 @@ namespace EvoDNA.Interaction
 
         public string GetInteractPrompt()
         {
+            if (isHeavyDragging)
+            {
+                return $"[Đang kéo/đẩy {propName}] Thả Chuột Trái để buông";
+            }
+
             if (!isCarried)
             {
-                return $"[F] Nhặt {propName}";
+                return $"[E] Nhặt {propName}  |  [Giữ Chuột Trái] Kéo/Đẩy";
             }
 
             return canStoreInInventory
-                ? $"[T] Cất {propName} vào Túi đồ  |  [F] Đặt xuống  |  [G / Chuột Trái] Ném"
-                : $"[F] Đặt {propName} xuống  |  [G / Chuột Trái] Ném";
+                ? $"[T] Cất {propName} vào Túi đồ  |  [E] Đặt xuống  |  [G / Chuột Trái] Ném"
+                : $"[E] Đặt {propName} xuống  |  [G / Chuột Trái] Ném";
+        }
+
+        /// <summary>
+        /// GDD Bảng 3.2 & 8.11: Giữ Chuột Trái để kéo/đẩy đồ vật (giảm 50% tốc độ di chuyển) để chắn cửa làm chậm quái.
+        /// </summary>
+        public void StartHeavyDrag(GameObject interactor)
+        {
+            if (isCarried || isHeavyDragging || interactor == null) return;
+
+            BeginCarry(interactor);
+            if (!isCarried) return;
+
+            isHeavyDragging = true;
+            FirstPersonController fp = interactor.GetComponent<FirstPersonController>();
+            if (fp != null) fp.SetDraggingHeavyProp(true);
+            GameEvents.RaiseNoiseEmitted(transform.position, 4.5f);
+        }
+
+        public void StopHeavyDrag()
+        {
+            if (!isHeavyDragging) return;
+
+            isHeavyDragging = false;
+            if (currentInteractor != null)
+            {
+                FirstPersonController fp = currentInteractor.GetComponent<FirstPersonController>();
+                if (fp != null) fp.SetDraggingHeavyProp(false);
+            }
+            DropProp();
         }
 
         public bool StoreInInventory(GameObject interactor)
@@ -255,7 +291,13 @@ namespace EvoDNA.Interaction
             transform.position = finalPos;
 
             isCarried = false;
+            isHeavyDragging = false;
             isThrown = false;
+            if (currentInteractor != null)
+            {
+                FirstPersonController fp = currentInteractor.GetComponent<FirstPersonController>();
+                if (fp != null) fp.SetDraggingHeavyProp(false);
+            }
             holderCamera = null;
             SetCollidersEnabled(true);
         }

@@ -67,7 +67,7 @@ namespace EvoDNA.Systems
             // Đảm bảo thanh nhiệm vụ góc trên trái ẩn lúc mới tỉnh dậy
             GameHUDManager.Instance.ClearObjectiveImmediate();
 
-            if (!introHintShown)
+            if (!introHintShown && !GameFlowManager.IsGameplayBlocked)
             {
                 introHintShown = true;
                 GameHUDManager.Instance.ShowNotification("Mình đang ở đâu thế này... Phải kiểm tra xung quanh và tìm lối thoát.", 3.6f);
@@ -194,7 +194,7 @@ namespace EvoDNA.Systems
 
             ActivateOrUpdateQuest(
                 QuestRestoreElectricDoor,
-                "ĐÃ CÓ HỘP CẦU CHÌ\n- Tìm Cửa Điện (Electric Door) ở Tầng 1, bấm [F] gắn và nối mạch màu");
+                "ĐÃ CÓ HỘP CẦU CHÌ\n- Tìm Cửa Điện (Electric Door) ở Tầng 1, bấm [E] gắn và nối mạch màu");
         }
 
         /// <summary>

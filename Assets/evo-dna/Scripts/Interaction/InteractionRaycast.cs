@@ -1,5 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using EvoDNA.AI;
+using EvoDNA.Combat;
 using EvoDNA.Player;
 using EvoDNA.Systems;
 using EvoDNA.UI;
@@ -13,37 +15,69 @@ namespace EvoDNA.Interaction
         [SerializeField] private float interactDistance = 3.2f;
         [SerializeField] private float assistConeRadius = 0.24f;
         [SerializeField] private float stickyGraceSeconds = 0.14f;
+        [SerializeField] private float dnaAbsorbMaxDistance = 1.85f;
+        [SerializeField] private float dnaAbsorbHoldDuration = 2.0f;
         [SerializeField] private LayerMask interactLayer = ~0;
         [SerializeField] private Transform cameraTransform;
 
         private FirstPersonController playerController;
+        private PlayerHealth playerHealth;
         private InventoryManager inventoryManager;
+        private DNAAbilitySystem dnaSystem;
+        private KnifeWeapon knifeWeapon;
+        private HandgunWeapon handgunWeapon;
+
         private IInteractable currentInteractable;
         private Transform currentInteractableTransform;
         private float stickyTimer;
         private DraggableProp activeCarriedProp;
+        private DraggableProp activeHeavyDragProp;
         private ItemHighlight currentHighlightedItem;
         private HidingSpot activeHidingSpot;
         private string currentPrompt = string.Empty;
         private bool wasInteractTriggeredThisFrame;
+
+        // 2-second Hold-LMB DNA absorption state (GDD Hình 6.1)
+        private MonsterAI absorbingTargetMonster;
+        private float absorbHoldElapsed;
 
         // Zero-GC raycast buffers
         private readonly RaycastHit[] rayHits = new RaycastHit[16];
         private readonly RaycastHit[] sphereHits = new RaycastHit[24];
         private readonly RaycastHit[] losHits = new RaycastHit[12];
 
-        public bool IsCarryingProp => activeCarriedProp != null && activeCarriedProp.IsCarried;
+        public bool IsCarryingProp => (activeCarriedProp != null && activeCarriedProp.IsCarried) ||
+                                      (activeHeavyDragProp != null && activeHeavyDragProp.IsHeavyDragging);
         public bool IsPlayerHiding => activeHidingSpot != null && activeHidingSpot.IsPlayerInside;
+        public bool IsAbsorbingDNA => absorbingTargetMonster != null;
+        public bool IsAimingAtAbsorbableMonster => currentInteractable is MonsterAI m && m.CanBeAbsorbed;
         public bool WasInteractTriggeredThisFrame => wasInteractTriggeredThisFrame;
 
         private void Awake()
         {
             playerController = GetComponent<FirstPersonController>();
+            playerHealth = GetComponent<PlayerHealth>();
             inventoryManager = GetComponent<InventoryManager>();
+            dnaSystem = GetComponent<DNAAbilitySystem>();
+            knifeWeapon = GetComponent<KnifeWeapon>();
+            handgunWeapon = GetComponent<HandgunWeapon>();
+
             if (cameraTransform == null && Camera.main != null)
             {
                 cameraTransform = Camera.main.transform;
             }
+        }
+
+        private void OnEnable()
+        {
+            GameEvents.OnPlayerDamaged += HandlePlayerDamaged;
+            GameEvents.OnPlayerDied += HandlePlayerDied;
+        }
+
+        private void OnDisable()
+        {
+            GameEvents.OnPlayerDamaged -= HandlePlayerDamaged;
+            GameEvents.OnPlayerDied -= HandlePlayerDied;
         }
 
         private void Start()
@@ -56,6 +90,30 @@ namespace EvoDNA.Interaction
             }
         }
 
+        private void HandlePlayerDamaged(float dmg)
+        {
+            if (absorbingTargetMonster != null)
+            {
+                CancelDnaAbsorption("Bị tấn công! Hủy quá trình hấp thụ DNA.");
+            }
+        }
+
+        private void HandlePlayerDied()
+        {
+            CancelDnaAbsorption();
+            if (activeHeavyDragProp != null)
+            {
+                activeHeavyDragProp.StopHeavyDrag();
+                activeHeavyDragProp = null;
+            }
+            if (activeCarriedProp != null && activeCarriedProp.IsCarried)
+            {
+                activeCarriedProp.DropProp();
+                activeCarriedProp = null;
+            }
+            activeHidingSpot = null;
+        }
+
         public void EquipCarriedPropFromBag(DraggableProp prop)
         {
             if (prop == null) return;
@@ -65,6 +123,9 @@ namespace EvoDNA.Interaction
                 activeCarriedProp.DropProp();
             }
 
+            if (knifeWeapon != null && knifeWeapon.IsKnifeEquipped) knifeWeapon.SetEquipped(false);
+            if (handgunWeapon != null && handgunWeapon.IsEquipped) handgunWeapon.SetEquipped(false);
+
             prop.RetrieveFromInventory(gameObject);
             activeCarriedProp = prop;
         }
@@ -73,23 +134,31 @@ namespace EvoDNA.Interaction
         {
             wasInteractTriggeredThisFrame = false;
 
+            if (GameFlowManager.IsGameplayBlocked)
+            {
+                UpdateItemHighlight(null);
+                CancelDnaAbsorption();
+                return;
+            }
+
             Keyboard kb = Keyboard.current;
             Mouse mouse = Mouse.current;
             if (kb == null || CircuitPuzzleUI.IsPuzzleOpen)
             {
                 UpdateItemHighlight(null);
+                CancelDnaAbsorption();
                 return;
-            } 
+            }
 
-            // Phím 1 hoặc F1: Mở / Đóng Bảng Hướng Dẫn Điều Khiển
-            if ((kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame || kb.f1Key.wasPressedThisFrame) && !DoorController.IsPasscodePopupOpen)
+            // Phím F1: Mở / Đóng Bảng Hướng Dẫn Điều Khiển (phím 1-9 dùng cho Thanh Hành Trang chuẩn GDD)
+            if (kb.f1Key.wasPressedThisFrame && !DoorController.IsPasscodePopupOpen)
             {
                 UpdateItemHighlight(null);
                 GameHUDManager.Instance.ToggleHelpPopup();
                 return;
             }
 
-            // Phím Tab hoặc I: Mở / Đóng Túi Đồ
+            // Phím Tab hoặc I: Mở / Đóng Hành Trang mở rộng & Danh sách Tài liệu
             if ((kb.tabKey.wasPressedThisFrame || kb.iKey.wasPressedThisFrame) && !DoorController.IsPasscodePopupOpen)
             {
                 UpdateItemHighlight(null);
@@ -97,16 +166,10 @@ namespace EvoDNA.Interaction
                 return;
             }
 
-            // Phím ESC: Đóng popup Túi đồ hoặc Hướng dẫn nếu đang mở
-            if (kb.escapeKey.wasPressedThisFrame && GameHUDManager.IsAnyOverlayPopupOpen)
-            {
-                GameHUDManager.Instance.CloseAllOverlayPopups();
-                return;
-            }
-
             if (cameraTransform == null || DoorController.IsAnyDoorCapturingInput || GameHUDManager.IsAnyOverlayPopupOpen)
             {
                 UpdateItemHighlight(null);
+                CancelDnaAbsorption();
 
                 if (!string.IsNullOrEmpty(currentPrompt))
                 {
@@ -119,13 +182,13 @@ namespace EvoDNA.Interaction
                 return;
             }
 
-            // 1. Nếu đang trốn trong điểm ẩn nấp -> bấm F để chui ra
+            // 1. Nếu đang trốn trong điểm ẩn nấp -> bấm [E] để chui ra (GDD Bảng 3.1)
             if (activeHidingSpot != null && activeHidingSpot.IsPlayerInside)
             {
                 UpdateItemHighlight(null);
                 currentInteractable = activeHidingSpot;
                 UpdatePromptUI(activeHidingSpot.GetInteractPrompt());
-                if (kb.fKey.wasPressedThisFrame)
+                if (kb.eKey.wasPressedThisFrame)
                 {
                     wasInteractTriggeredThisFrame = true;
                     activeHidingSpot.Interact(gameObject);
@@ -133,21 +196,35 @@ namespace EvoDNA.Interaction
                 }
                 return;
             }
+            else if (activeHidingSpot != null && !activeHidingSpot.IsPlayerInside)
+            {
+                // Bị quái lôi ra ngoài -> tự xóa tham chiếu
+                activeHidingSpot = null;
+            }
 
-            // 2. Nếu đang cầm đồ vật trên tay -> 2 lựa chọn chính: [T] Cất vào Túi đồ  |  [F] Đặt xuống  |  [G / Chuột Trái] Ném
-            // Lấy nhanh vật phẩm từ túi đồ bằng phím 1–9
-            int quickSlot = -1;
+            // 2. Nếu đang giữ Chuột Trái kéo/đẩy vật nặng (GDD Bảng 3.2 - giảm 50% tốc độ)
+            if (activeHeavyDragProp != null)
+            {
+                UpdateItemHighlight(null);
+                UpdatePromptUI(activeHeavyDragProp.GetInteractPrompt());
+                if (mouse == null || !mouse.leftButton.isPressed || !activeHeavyDragProp.IsHeavyDragging)
+                {
+                    activeHeavyDragProp.StopHeavyDrag();
+                    activeHeavyDragProp = null;
+                    UpdatePromptUI(string.Empty);
+                }
+                return;
+            }
 
-            if (kb.digit1Key.wasPressedThisFrame) quickSlot = 0;
-            else if (kb.digit2Key.wasPressedThisFrame) quickSlot = 1;
-            else if (kb.digit3Key.wasPressedThisFrame) quickSlot = 2;
-            else if (kb.digit4Key.wasPressedThisFrame) quickSlot = 3;
-            else if (kb.digit5Key.wasPressedThisFrame) quickSlot = 4;
-            else if (kb.digit6Key.wasPressedThisFrame) quickSlot = 5;
-            else if (kb.digit7Key.wasPressedThisFrame) quickSlot = 6;
-            else if (kb.digit8Key.wasPressedThisFrame) quickSlot = 7;
-            else if (kb.digit9Key.wasPressedThisFrame) quickSlot = 8;
+            // 3. Nếu đang giữ Chuột Trái 2s hấp thụ DNA từ xác quái (GDD Hình 6.1)
+            if (absorbingTargetMonster != null)
+            {
+                UpdateDnaAbsorptionHold(mouse);
+                return;
+            }
 
+            // 4. Chọn nhanh ô hành trang 1-9 (GDD Bảng 3.1)
+            int quickSlot = ReadQuickSlotKey(kb);
             if (quickSlot >= 0)
             {
                 UpdateItemHighlight(null);
@@ -159,15 +236,12 @@ namespace EvoDNA.Interaction
                 }
                 else
                 {
-                    GameHUDManager.Instance.ShowNotification(
-                        "Hãy cất hoặc đặt vật phẩm đang cầm xuống trước!",
-                        2f
-                    );
+                    GameHUDManager.Instance.ShowNotification("Hãy cất [T] hoặc đặt [E] vật phẩm đang cầm xuống trước!", 2.0f);
                 }
-
                 return;
             }
 
+            // 5. Nếu đang cầm đồ vật trên tay -> [T] Cất Túi đồ | [E] Đặt xuống | [G / Chuột Trái] Ném
             if (activeCarriedProp != null && activeCarriedProp.IsCarried)
             {
                 UpdateItemHighlight(null);
@@ -183,7 +257,7 @@ namespace EvoDNA.Interaction
                         UpdatePromptUI(string.Empty);
                     }
                 }
-                else if (kb.fKey.wasPressedThisFrame)
+                else if (kb.eKey.wasPressedThisFrame)
                 {
                     wasInteractTriggeredThisFrame = true;
                     activeCarriedProp.DropProp();
@@ -192,13 +266,28 @@ namespace EvoDNA.Interaction
                 else if (kb.gKey.wasPressedThisFrame || (mouse != null && mouse.leftButton.wasPressedThisFrame))
                 {
                     wasInteractTriggeredThisFrame = true;
+                    if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
                     activeCarriedProp.ThrowProp(cameraTransform.forward);
                     activeCarriedProp = null;
                 }
                 return;
             }
 
-            // 3. Quét trực tiếp theo tia nhìn (ưu tiên vật tương tác trong vùng tâm ngắm + chống nhấp nháy khi quay chuột)
+            // 6. Phím G khi tay trống: Lấy nhanh bình hóa chất / chai lọ từ hành trang và ném ngay (GDD Bảng 3.1)
+            if (kb.gKey.wasPressedThisFrame && inventoryManager != null)
+            {
+                DraggableProp throwable = inventoryManager.TryTakeSelectedThrowableProp();
+                if (throwable != null)
+                {
+                    wasInteractTriggeredThisFrame = true;
+                    if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
+                    throwable.RetrieveFromInventory(gameObject);
+                    throwable.ThrowProp(cameraTransform.forward);
+                    return;
+                }
+            }
+
+            // 7. Quét trực tiếp theo tia nhìn (ưu tiên vật tương tác trong tâm ngắm + chống nhấp nháy)
             float scale = Mathf.Max(0.1f, transform.localScale.y);
             IInteractable found = FindDirectLineOfSightInteractable(scale, out Transform foundTransform);
 
@@ -220,12 +309,47 @@ namespace EvoDNA.Interaction
             }
 
             UpdatePromptUI(currentInteractable != null ? currentInteractable.GetInteractPrompt() : string.Empty);
-
             UpdateItemHighlight(currentInteractable != null ? currentInteractableTransform : null);
 
-            if (currentInteractable != null && kb.fKey.wasPressedThisFrame)
+            if (currentInteractable == null) return;
+
+            // 8A. Bắt đầu giữ Chuột Trái 2s hấp thụ DNA nếu đang nhìn vào xác quái (<= 1.5m)
+            if (mouse != null && mouse.leftButton.wasPressedThisFrame && currentInteractable is MonsterAI deadMonster && deadMonster.CanBeAbsorbed)
+            {
+                float distToMonster = Vector3.Distance(transform.position, deadMonster.transform.position);
+                if (distToMonster > dnaAbsorbMaxDistance * scale)
+                {
+                    GameHUDManager.Instance.ShowNotification("Hãy lại gần xác quái hơn (trong phạm vi 1.5m) để hấp thụ DNA!", 2.0f);
+                }
+                else if (playerHealth != null && playerHealth.IsUnderAttack)
+                {
+                    GameHUDManager.Instance.ShowNotification("Đang bị tấn công! Không thể hấp thụ DNA lúc này.", 2.0f);
+                }
+                else
+                {
+                    BeginDnaAbsorption(deadMonster);
+                }
+                return;
+            }
+
+            // 8B. Giữ Chuột Trái kéo/đẩy vật nặng (khi không cầm vũ khí)
+            bool holdingWeapon = (knifeWeapon != null && knifeWeapon.IsKnifeEquipped) ||
+                                 (handgunWeapon != null && handgunWeapon.IsEquipped);
+            if (!holdingWeapon && mouse != null && mouse.leftButton.wasPressedThisFrame && currentInteractable is DraggableProp dragTarget)
             {
                 wasInteractTriggeredThisFrame = true;
+                if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
+                activeHeavyDragProp = dragTarget;
+                activeHeavyDragProp.StartHeavyDrag(gameObject);
+                UpdateItemHighlight(null);
+                return;
+            }
+
+            // 8C. Phím E: Tương tác chuẩn GDD (Nhặt vật phẩm / Đọc tài liệu / Trốn / Nhặt đồ)
+            if (kb.eKey.wasPressedThisFrame)
+            {
+                wasInteractTriggeredThisFrame = true;
+                if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
 
                 if (currentInteractable is HidingSpot hs)
                 {
@@ -243,6 +367,73 @@ namespace EvoDNA.Interaction
                 UpdateItemHighlight(null);
                 toTrigger.Interact(gameObject);
             }
+        }
+
+        private void BeginDnaAbsorption(MonsterAI monster)
+        {
+            absorbingTargetMonster = monster;
+            absorbHoldElapsed = 0f;
+            if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
+            if (playerController != null) playerController.SetAbsorbingLock(true);
+            GameHUDManager.Instance.SetActionProgress(true, "Đang hấp thụ DNA (Giữ Chuột Trái 2s)...", 0f);
+        }
+
+        private void UpdateDnaAbsorptionHold(Mouse mouse)
+        {
+            if (absorbingTargetMonster == null || !absorbingTargetMonster.CanBeAbsorbed ||
+                mouse == null || !mouse.leftButton.isPressed)
+            {
+                CancelDnaAbsorption("Đã hủy hấp thụ DNA (thả chuột sớm).");
+                return;
+            }
+
+            float dist = Vector3.Distance(transform.position, absorbingTargetMonster.transform.position);
+            if (dist > dnaAbsorbMaxDistance * 1.25f)
+            {
+                CancelDnaAbsorption("Quá xa xác quái — Đã hủy hấp thụ DNA.");
+                return;
+            }
+
+            absorbHoldElapsed += Time.deltaTime;
+            float progress = Mathf.Clamp01(absorbHoldElapsed / Mathf.Max(0.2f, dnaAbsorbHoldDuration));
+            GameHUDManager.Instance.SetActionProgress(true, "Đang hấp thụ DNA quái vật...", progress);
+
+            if (absorbHoldElapsed >= dnaAbsorbHoldDuration)
+            {
+                MonsterAI finishedMonster = absorbingTargetMonster;
+                CancelDnaAbsorption();
+                if (dnaSystem != null)
+                {
+                    dnaSystem.RequestAbsorbFromMonster(finishedMonster);
+                }
+            }
+        }
+
+        private void CancelDnaAbsorption(string notifyMsg = "")
+        {
+            if (absorbingTargetMonster == null) return;
+            absorbingTargetMonster = null;
+            absorbHoldElapsed = 0f;
+            if (playerController != null) playerController.SetAbsorbingLock(false);
+            GameHUDManager.Instance.SetActionProgress(false, string.Empty, 0f);
+            if (!string.IsNullOrEmpty(notifyMsg))
+            {
+                GameHUDManager.Instance.ShowNotification(notifyMsg, 1.8f);
+            }
+        }
+
+        private static int ReadQuickSlotKey(Keyboard kb)
+        {
+            if (kb.digit1Key.wasPressedThisFrame) return 0;
+            if (kb.digit2Key.wasPressedThisFrame) return 1;
+            if (kb.digit3Key.wasPressedThisFrame) return 2;
+            if (kb.digit4Key.wasPressedThisFrame) return 3;
+            if (kb.digit5Key.wasPressedThisFrame) return 4;
+            if (kb.digit6Key.wasPressedThisFrame) return 5;
+            if (kb.digit7Key.wasPressedThisFrame) return 6;
+            if (kb.digit8Key.wasPressedThisFrame) return 7;
+            if (kb.digit9Key.wasPressedThisFrame) return 8;
+            return -1;
         }
 
         private bool IsStickyTargetStillValid(float scale)
@@ -272,15 +463,12 @@ namespace EvoDNA.Interaction
 
             if (target != null)
             {
-                nextHighlight =
-                    target.GetComponentInParent<ItemHighlight>();
+                nextHighlight = target.GetComponentInParent<ItemHighlight>();
             }
 
-            // Không thay đổi nếu vẫn đang ngắm cùng vật phẩm
             if (currentHighlightedItem == nextHighlight)
                 return;
 
-            // Trả vật phẩm cũ về màu trắng
             if (currentHighlightedItem != null)
             {
                 currentHighlightedItem.SetFocused(false);
@@ -288,7 +476,6 @@ namespace EvoDNA.Interaction
 
             currentHighlightedItem = nextHighlight;
 
-            // Chuyển vật phẩm mới sang màu vàng
             if (currentHighlightedItem != null)
             {
                 currentHighlightedItem.SetFocused(true);
@@ -342,7 +529,7 @@ namespace EvoDNA.Interaction
                 return directBest;
             }
 
-            // Tia 2: SphereCastNonAlloc hình ống mềm giúp bắt nhạy vật nhỏ trên bàn/sàn (không bị mặt bàn chặn mất vật phẩm)
+            // Tia 2: SphereCastNonAlloc hình ống mềm giúp bắt nhạy vật nhỏ trên bàn/sàn
             int sphereCount = Physics.SphereCastNonAlloc(origin, assistConeRadius * scale, forward, sphereHits, maxDist, interactLayer, QueryTriggerInteraction.Ignore);
             IInteractable bestCandidate = null;
             Transform bestTransform = null;
@@ -366,8 +553,7 @@ namespace EvoDNA.Interaction
 
                 if (!HasUnobstructedLineOfSight(candTrans, aimPoint)) continue;
 
-                // Ưu tiên vật nằm sát tâm ngắm nhất, sau đó ưu tiên vật gần hơn (và ưu tiên PickupItem nhỏ trên bàn)
-                float priorityBonus = cand is PickupItem ? -4.0f : 0f;
+                float priorityBonus = (cand is PickupItem || cand is DocumentItem) ? -4.0f : 0f;
                 float score = angle * 1.4f + dist * 2.0f + priorityBonus;
                 if (score < bestScore)
                 {
@@ -421,7 +607,6 @@ namespace EvoDNA.Interaction
                 }
             }
 
-            // Chặn nếu có tường/vật cản đứng hẳn trước vật phẩm
             return nearestBlocker >= nearestSelfTarget - 0.08f;
         }
 

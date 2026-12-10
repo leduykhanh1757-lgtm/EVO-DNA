@@ -2,6 +2,8 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.AI;
 using EvoDNA.Interaction;
+using EvoDNA.Player;
+using EvoDNA.Systems;
 using EvoDNA.UI;
 
 namespace EvoDNA.Combat
@@ -11,12 +13,12 @@ namespace EvoDNA.Combat
         [Header("Unlock State (Phải nhặt trong phòng mới dùng được)")]
         [SerializeField] private bool hasKnife = false;
 
-        [Header("Knife Rules (GDD: E to Draw, LMB to Stab, Max 3 Stabs Durability)")]
+        [Header("Knife Rules (GDD Table 6.5: 34 dmg, 1.5m, 0.6s, 3 hits break, Scroll/Hotbar to equip)")]
         [SerializeField] private int maxDurability = 3;
         [SerializeField] private int currentDurability = 3;
-        [SerializeField] private float stabDamage = 35f;
-        [SerializeField] private float stabRange = 2.6f;
-        [SerializeField] private float stabCooldown = 0.55f;
+        [SerializeField] private float stabDamage = 34f;
+        [SerializeField] private float stabRange = 1.65f;
+        [SerializeField] private float stabCooldown = 0.6f;
 
         [Header("First-Person Viewmodel")]
         [SerializeField] private Transform cameraTransform;
@@ -26,6 +28,9 @@ namespace EvoDNA.Combat
         [SerializeField] private Vector3 hipLocalScale = new Vector3(2.4f, 2.4f, 2.4f);
 
         private InteractionRaycast interactionRaycast;
+        private FirstPersonController fpController;
+        private PlayerHealth playerHealth;
+        private DNAAbilitySystem dnaSystem;
         private HandgunWeapon handgunWeapon;
         private GameObject knifeInstance;
 
@@ -41,6 +46,10 @@ namespace EvoDNA.Combat
         private void Awake()
         {
             interactionRaycast = GetComponent<InteractionRaycast>();
+            fpController = GetComponent<FirstPersonController>();
+            playerHealth = GetComponent<PlayerHealth>();
+            dnaSystem = GetComponent<DNAAbilitySystem>();
+
             if (cameraTransform == null && Camera.main != null)
             {
                 cameraTransform = Camera.main.transform;
@@ -58,10 +67,7 @@ namespace EvoDNA.Combat
 
         private void EnsureKnifeViewmodel()
         {
-            if (cameraTransform == null)
-            {
-                return;
-            }
+            if (cameraTransform == null) return;
 
             Transform existing = cameraTransform.Find("FPS_Knife");
             if (existing != null)
@@ -89,12 +95,26 @@ namespace EvoDNA.Combat
                 Collider[] cols = knifeInstance.GetComponentsInChildren<Collider>();
                 for (int i = 0; i < cols.Length; i++)
                 {
-                    if (cols[i] != null)
-                    {
-                        cols[i].enabled = false;
-                    }
+                    if (cols[i] != null) cols[i].enabled = false;
                 }
             }
+        }
+
+        public void ToggleEquip()
+        {
+            if (!hasKnife)
+            {
+                GameHUDManager.Instance.ShowNotification("Bạn chưa có Dao! Hãy tìm và nhặt Dao trong phòng.", 2.0f);
+                return;
+            }
+
+            if (currentDurability <= 0)
+            {
+                GameHUDManager.Instance.ShowNotification("Dao đã gãy sau 3 lần đâm! Hãy tìm con dao khác.", 2.2f);
+                return;
+            }
+
+            SetEquipped(!isKnifeEquipped);
         }
 
         public void SetEquipped(bool equippedState)
@@ -116,46 +136,42 @@ namespace EvoDNA.Combat
 
         private void Update()
         {
-            Keyboard kb = Keyboard.current;
+            if (GameFlowManager.IsGameplayBlocked) return;
+
             Mouse mouse = Mouse.current;
-            if (kb == null || mouse == null)
+            if (mouse == null) return;
+
+            bool blockedState = DoorController.IsPasscodePopupOpen ||
+                                GameHUDManager.IsAnyOverlayPopupOpen ||
+                                (playerHealth != null && (playerHealth.IsDead || playerHealth.IsHealing)) ||
+                                (fpController != null && (fpController.IsHidden || fpController.IsDraggingHeavyProp)) ||
+                                (interactionRaycast != null && (interactionRaycast.IsCarryingProp || interactionRaycast.IsPlayerHiding || interactionRaycast.IsAbsorbingDNA));
+
+            if (blockedState)
             {
+                if (isKnifeEquipped && fpController != null && (fpController.IsHidden || fpController.IsDraggingHeavyProp))
+                {
+                    SetEquipped(false);
+                }
                 return;
             }
 
-            if (DoorController.IsPasscodePopupOpen ||
-                GameHUDManager.IsAnyOverlayPopupOpen ||
-                (interactionRaycast != null && (interactionRaycast.IsCarryingProp || interactionRaycast.IsPlayerHiding)))
+            // Con lăn chuột: Chuyển đổi mượt giữa Dao <-> Súng lục (GDD Bảng 3.1)
+            float scrollY = mouse.scroll.ReadValue().y;
+            if (Mathf.Abs(scrollY) > 0.1f)
             {
+                HandleMouseWheelWeaponSwitch();
                 return;
             }
 
-            // Phím E: Rút / Cất dao
-            if (kb.eKey.wasPressedThisFrame)
-            {
-                if (!hasKnife)
-                {
-                    GameHUDManager.Instance.ShowNotification("Bạn chưa có Dao! Hãy tìm và nhặt Dao trong phòng.", 2.0f);
-                    return;
-                }
+            if (!IsKnifeEquipped) return;
 
-                if (currentDurability > 0)
-                {
-                    SetEquipped(!isKnifeEquipped);
-                }
-                else
-                {
-                    GameHUDManager.Instance.ShowNotification("Dao đã gãy sau 3 lần đâm! Hãy tìm con dao khác.");
-                }
-            }
+            // GDD: Không thể tấn công khi đang chạy nhanh (Shift)
+            bool isSprinting = fpController != null && fpController.IsSprinting;
 
-            if (!IsKnifeEquipped)
-            {
-                return;
-            }
-
-            // Chuột trái: Đâm dao
-            if (mouse.leftButton.wasPressedThisFrame && Time.time - lastStabTime >= stabCooldown)
+            // Chuột trái: Đâm dao (nhường nếu đang ngắm xác quái để giữ hấp thụ DNA)
+            bool lookingAtDeadMonster = interactionRaycast != null && interactionRaycast.IsAimingAtAbsorbableMonster;
+            if (!isSprinting && !lookingAtDeadMonster && mouse.leftButton.wasPressedThisFrame && Time.time - lastStabTime >= stabCooldown)
             {
                 PerformStab();
             }
@@ -163,20 +179,43 @@ namespace EvoDNA.Combat
             UpdateKnifeViewmodel();
         }
 
+        private void HandleMouseWheelWeaponSwitch()
+        {
+            bool canKnife = hasKnife && currentDurability > 0;
+            bool canGun = handgunWeapon != null && handgunWeapon.HasHandgun;
+            if (!canKnife && !canGun) return;
+
+            if (IsKnifeEquipped)
+            {
+                if (canGun) handgunWeapon.SetEquipped(true);
+                else SetEquipped(false);
+            }
+            else if (handgunWeapon != null && handgunWeapon.IsEquipped)
+            {
+                if (canKnife) SetEquipped(true);
+                else handgunWeapon.SetEquipped(false);
+            }
+            else
+            {
+                if (canKnife) SetEquipped(true);
+                else if (canGun) handgunWeapon.SetEquipped(true);
+            }
+        }
+
         private void PerformStab()
         {
             lastStabTime = Time.time;
             stabAnimThrust = 1f;
 
-            if (cameraTransform == null)
-            {
-                return;
-            }
+            // Hủy tàng hình ngay lập tức khi tấn công (GDD Bảng 6.4)
+            if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
 
-            float scale = Mathf.Max(1f, transform.localScale.y);
+            if (cameraTransform == null) return;
+
+            float scale = Mathf.Max(0.5f, transform.localScale.y);
             Ray ray = new Ray(cameraTransform.position, cameraTransform.forward);
 
-            if (Physics.SphereCast(ray, 0.35f * scale, out RaycastHit hit, stabRange * scale, ~0, QueryTriggerInteraction.Ignore))
+            if (Physics.SphereCast(ray, 0.30f * scale, out RaycastHit hit, stabRange * scale, ~0, QueryTriggerInteraction.Ignore))
             {
                 FuseBoxController fuseBox = hit.collider.GetComponentInParent<FuseBoxController>();
                 if (fuseBox != null)
@@ -188,15 +227,21 @@ namespace EvoDNA.Combat
                 MonsterAI monster = hit.collider.GetComponentInParent<MonsterAI>();
                 if (monster != null && !monster.IsDead)
                 {
-                    monster.TakeDamage(stabDamage);
+                    // GDD: Tấn công từ phía sau khi quái chưa phát hiện gây gấp đôi sát thương
+                    bool isBackstab = monster.IsUnawareOfPlayer && Vector3.Dot(monster.transform.forward, transform.forward) > 0.25f;
+                    float finalDamage = isBackstab ? stabDamage * 2f : stabDamage;
+
+                    monster.TakeDamage(finalDamage);
                     currentDurability--;
                     RefreshWeaponHUD();
-                    GameHUDManager.Instance.ShowNotification($"Đâm trúng quái! (-{stabDamage} HP | Độ bền: {currentDurability}/{maxDurability})");
+
+                    string tag = isBackstab ? "ĐÁNH LÉN x2! " : string.Empty;
+                    GameHUDManager.Instance.ShowNotification($"{tag}Đâm trúng quái (-{Mathf.RoundToInt(finalDamage)} HP | Độ bền: {currentDurability}/{maxDurability})", 2.0f);
 
                     if (currentDurability <= 0)
                     {
                         SetEquipped(false);
-                        GameHUDManager.Instance.ShowNotification("Con dao đã gãy sau 3 lần đâm!");
+                        GameHUDManager.Instance.ShowNotification("Dao đã gãy sau 3 lần đâm! Hãy tìm dao khác.", 2.6f);
                     }
                 }
             }
@@ -213,15 +258,13 @@ namespace EvoDNA.Combat
                 return;
             }
 
-            GameHUDManager.Instance.SetWeaponHUD(true, $"Dao sinh tồn: Độ bền {currentDurability}/{maxDurability} lần đâm  ([Chuột Trái] Đâm | [E] Cất)");
+            string bars = new string('|', currentDurability) + new string('.', Mathf.Max(0, maxDurability - currentDurability));
+            GameHUDManager.Instance.SetWeaponHUD(true, $"DAO SINH TỒN [{bars}] {currentDurability}/{maxDurability}  ([Chuột Trái] Đâm | [Cuộn chuột] Đổi)");
         }
 
         private void UpdateKnifeViewmodel()
         {
-            if (knifeInstance == null)
-            {
-                return;
-            }
+            if (knifeInstance == null) return;
 
             stabAnimThrust = Mathf.MoveTowards(stabAnimThrust, 0f, Time.deltaTime * 5.5f);
             float thrustCurve = Mathf.Sin(stabAnimThrust * Mathf.PI);
@@ -238,7 +281,7 @@ namespace EvoDNA.Combat
             hasKnife = true;
             currentDurability = maxDurability;
             SetEquipped(true);
-            GameHUDManager.Instance.ShowNotification($"Đã nhặt Dao Sinh Tồn! Bấm [E] Rút/Cất  (Độ bền {currentDurability}/{maxDurability})", 2.4f);
+            GameHUDManager.Instance.ShowNotification($"Đã nhặt Dao Sinh Tồn! [Cuộn chuột / Phím 1-9] Rút Dao (Độ bền {currentDurability}/{maxDurability})", 2.6f);
         }
     }
 }

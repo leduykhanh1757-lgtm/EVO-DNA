@@ -6,14 +6,14 @@ namespace EvoDNA.Interaction
 {
     /// <summary>
     /// Hộp Cầu Chì Tầng 1:
-    /// - Người chơi có thể dùng Cầu Chì + Dây Điện (bấm [F]) để sửa/nối lại mạch,
+    /// - Người chơi có thể dùng Cầu Chì + Dây Điện (bấm [E]) để sửa/nối lại mạch,
     ///   HOẶC dùng Dao / Súng phá trực tiếp hộp cầu chì để mở khóa toàn bộ các cửa 'electric_door'.
     /// </summary>
     public class FuseBoxController : MonoBehaviour, IInteractable
     {
         [Header("Fuse Box Settings")]
         [SerializeField] private string boxTitle = "Hộp Cầu Chì Tầng 1";
-        [Tooltip("Nếu bật: bấm [F] cần có Cầu Chì (và Dây Điện nếu bật Require Wire). Vẫn có thể phá trực tiếp bằng Dao / Súng nếu bật Allow Break With Weapon.")]
+        [Tooltip("Nếu bật: bấm [E] cần có Cầu Chì (và Dây Điện nếu bật Require Wire). Vẫn có thể phá trực tiếp bằng Dao / Súng nếu bật Allow Break With Weapon.")]
         [SerializeField] private bool requireRepairItemsForInteract = true;
         [SerializeField] private bool requireWire = false;
         [SerializeField] private bool allowBreakWithWeapon = true;
@@ -39,11 +39,11 @@ namespace EvoDNA.Interaction
             {
                 string req = requireWire ? "Cầu Chì + Dây Điện" : "Cầu Chì";
                 return allowBreakWithWeapon
-                    ? $"[F] Sửa/Lắp {boxTitle} (Cần {req}, hoặc dùng Dao/Súng phá)"
-                    : $"[F] Sửa/Lắp {boxTitle} (Cần {req})";
+                    ? $"[E] Sửa/Lắp {boxTitle} (Cần {req}, hoặc dùng Dao/Súng phá)"
+                    : $"[E] Sửa/Lắp {boxTitle} (Cần {req})";
             }
 
-            return $"[F] Phá / Kích hoạt {boxTitle}";
+            return $"[E] Phá / Kích hoạt {boxTitle}";
         }
 
         public void Interact(GameObject interactor)

@@ -17,6 +17,11 @@ namespace EvoDNA.Systems
         public static event Action<MonsterAbilityType> OnAbilityCopied;
         public static event Action<bool, Transform, float, float> OnUVLightUpdated;
         public static event Action<float, float> OnPlayerHealthChanged;
+        public static event Action<float, float> OnPlayerStaminaChanged;
+        public static event Action<float> OnPlayerDamaged;
+        public static event Action OnPlayerDied;
+        public static event Action OnPlayerRespawned;
+        public static event Action<string, string> OnDocumentCollected;
 
         public static void RaiseNoiseEmitted(Vector3 position, float radius)
         {
@@ -42,6 +47,30 @@ namespace EvoDNA.Systems
         {
             OnPlayerHealthChanged?.Invoke(currentHealth, maxHealth);
         }
+
+        public static void RaisePlayerStaminaChanged(float currentStamina, float maxStamina)
+        {
+            OnPlayerStaminaChanged?.Invoke(currentStamina, maxStamina);
+        }
+
+        public static void RaisePlayerDamaged(float damage)
+        {
+            OnPlayerDamaged?.Invoke(damage);
+        }
+
+        public static void RaisePlayerDied()
+        {
+            OnPlayerDied?.Invoke();
+        }
+
+        public static void RaisePlayerRespawned()
+        {
+            OnPlayerRespawned?.Invoke();
+        }
+
+        public static void RaiseDocumentCollected(string docId, string title)
+        {
+            OnDocumentCollected?.Invoke(docId, title);
+        }
     }
 }
-

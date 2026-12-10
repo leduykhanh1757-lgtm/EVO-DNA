@@ -12,6 +12,14 @@ namespace EvoDNA.Interaction
 
     public class HidingSpot : MonoBehaviour, IInteractable
     {
+        public static HidingSpot ActivePlayerHidingSpot { get; private set; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            ActivePlayerHidingSpot = null;
+        }
+
         [Header("Hiding Spot Settings (Giường / Tủ Locker / Ống Thí Nghiệm)")]
         [SerializeField] private string spotName = "Gầm Giường";
         [SerializeField] private HidingSpotType spotType = HidingSpotType.UnderBedOrTable;
@@ -76,8 +84,8 @@ namespace EvoDNA.Interaction
         public string GetInteractPrompt()
         {
             return currentHidingPlayer == null
-                ? $"[F] Trốn vào {spotName}"
-                : $"[F] Ra khỏi {spotName}";
+                ? $"[E] Trốn vào {spotName}"
+                : $"[E] Ra khỏi {spotName}";
         }
 
         public void Interact(GameObject interactor)
@@ -145,6 +153,7 @@ namespace EvoDNA.Interaction
 
             fp.SetHiddenState(true, true);
             currentHidingPlayer = fp;
+            ActivePlayerHidingSpot = this;
         }
 
         public void ExitHiding()
@@ -154,6 +163,29 @@ namespace EvoDNA.Interaction
             currentHidingPlayer.transform.position = savedExitWorldPos;
             currentHidingPlayer.SetHiddenState(false, false);
             currentHidingPlayer = null;
+            if (ActivePlayerHidingSpot == this)
+            {
+                ActivePlayerHidingSpot = null;
+            }
+        }
+
+        /// <summary>
+        /// GDD Bảng 8.10 & 9.1: Quái nhìn thấy người chơi chui vào chỗ trốn -> lôi ra ngoài và gây 30 HP sát thương.
+        /// </summary>
+        public void ForcePullPlayerOut(float pullDamage = 30f)
+        {
+            if (currentHidingPlayer == null) return;
+
+            FirstPersonController victim = currentHidingPlayer;
+            ExitHiding();
+
+            PlayerHealth health = victim.GetComponent<PlayerHealth>();
+            if (health != null)
+            {
+                health.TakeDamage(pullDamage, ignoreInvulnerability: true);
+            }
+            victim.TriggerCameraShake(0.45f, 0.14f);
+            EvoDNA.UI.GameHUDManager.Instance.ShowNotification($"Quái đã phát hiện và lôi bạn ra khỏi {spotName}! (-{Mathf.RoundToInt(pullDamage)} HP)", 3.0f);
         }
 
         private void Update()

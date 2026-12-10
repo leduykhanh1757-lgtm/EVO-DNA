@@ -277,7 +277,7 @@ namespace EvoDNA.EditorTools
                     continue;
                 }
 
-                // 4. ĐỒ VẬT NHẶT / DI CHUYỂN (Khi nhặt bằng F -> Cất Túi đồ [T] / Đặt xuống [F] / Ném [G hoặc Chuột Trái])
+                // 4. ĐỒ VẬT NHẶT / DI CHUYỂN (Khi nhặt bằng [E] -> Cất Túi đồ [T] / Đặt xuống [E] / Ném [G hoặc Chuột Trái]; giữ Chuột Trái để kéo vật nặng)
                 if (TryClassifyPickableProp(n, nLower, matName, matLower, out string propTitle, out ItemCategory category, out string itemId))
                 {
                     if (isCombinedLarge)
@@ -303,8 +303,8 @@ namespace EvoDNA.EditorTools
             Debug.Log($"[Bước 3 Hoàn Tất] Trên Map '{mapRoot.name}':\n" +
                       $"   - Điểm Ẩn Nấp (Giường / Tủ Locker / Bàn mổ): {hidingBedLockerCount} chỗ\n" +
                       $"   - Điểm Ẩn Nấp (Buồng Ống Kính Thí Nghiệm): {hidingTubeCount} buồng\n" +
-                      $"   - Đồ Vật Nhặt được (Cất Túi [T] / Đặt [F] / Ném [G/LMB]): {pickablePropCount} vật thể.\n" +
-                      $"Gợi ý: Bấm Ctrl+S rồi bấm PLAY! Bấm [Tab] mở Túi đồ góc trên phải, bấm [1] mở Hướng dẫn điều khiển.");
+                      $"   - Đồ Vật Nhặt được (Nhặt/Đặt [E] / Cất Túi [T] / Ném [G/LMB] / Kéo vật nặng [Giữ LMB]): {pickablePropCount} vật thể.\n" +
+                      $"Gợi ý: Bấm Ctrl+S rồi bấm PLAY! Bấm [Tab] mở Túi đồ & Tài liệu, bấm [F1] mở Hướng dẫn, [Esc] Tạm dừng.");
         }
 
         [MenuItem("Evo-DNA/Bước 4: Setup Nhiệm Vụ Khởi Đầu (Súng/Dao/Đèn Pin + Mã 97805 + Cầu Chì & Cửa Điện)", false, 4)]
@@ -432,7 +432,7 @@ namespace EvoDNA.EditorTools
                 float targetMeters = GetRecommendedSizeMeters(item.name);
                 NormalizeCustomPropSize(item, targetMeters);
 
-                // 2. Gắn Collider vừa khít + tối thiểu 0.22m để dễ ngắm nhặt bằng [F]
+                // 2. Gắn Collider vừa khít + tối thiểu 0.22m để dễ ngắm nhặt bằng [E]
                 AttachCustomPropCollider(item);
 
                 // 3. Gắn script hoạt động (PickupItem / FuseBoxController / DraggableProp) đúng theo loại đồ vật
@@ -444,9 +444,9 @@ namespace EvoDNA.EditorTools
 
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
             Debug.Log($"[Bước 5 Hoàn Tất] Đã chuẩn hóa kích thước & kích hoạt {activatedCount} đồ vật tự làm!\n" +
-                      $"   - Đèn Pin -> Nhặt [F] để mở khóa bấm [Q]/[U]\n" +
-                      $"   - Cầu Chì -> Nhặt [F] rồi mang tới Cửa Điện bấm [F] giải đố nối dây màu\n" +
-                      $"   - USB -> Nhặt [F] rồi mở Túi đồ [Tab] bấm vào USB để đọc dữ liệu giải mã\n" +
+                      $"   - Đèn Pin -> Nhặt [E] để mở khóa bấm [Q] (Bật/Tắt) / [V] (UV)\n" +
+                      $"   - Cầu Chì -> Nhặt [E] rồi mang tới Cửa Điện bấm [E] giải đố nối dây màu\n" +
+                      $"   - USB -> Nhặt [E] rồi mở Túi đồ [Tab] bấm vào USB để đọc dữ liệu giải mã\n" +
                       $"Gợi ý: Muốn rải ngẫu nhiên các món này khắp Tầng 1, bấm tiếp 'Evo-DNA -> Bước 5B: Rải Ngẫu Nhiên Đồ Vật Tự Làm Khắp Tầng 1'!");
         }
 
@@ -960,7 +960,7 @@ namespace EvoDNA.EditorTools
                 DisablePlaceholderQuestItem("Pickup_CauChi_Tang1");
                 DisablePlaceholderQuestItem("Quest_HopCauChi_Tang1");
                 EditorUtility.SetDirty(item);
-                return "PickupItem: Hộp Cầu Chì (Nhặt [F] -> Mang tới Cửa Điện bấm [F] giải đố nối dây)";
+                return "PickupItem: Hộp Cầu Chì (Nhặt [E] -> Mang tới Cửa Điện bấm [E] giải đố nối dây)";
             }
 
             if (n.Contains("denpin") || n.Contains("flashlight"))
@@ -969,7 +969,7 @@ namespace EvoDNA.EditorTools
                 p.ConfigureItem("gear_flashlight", "Đèn Pin Chiến Thuật", ItemCategory.Flashlight, 1);
                 DisablePlaceholderQuestItem("Pickup_DenPin_KhoiDau");
                 EditorUtility.SetDirty(item);
-                return "PickupItem: Đèn Pin (Mở khóa Q/U)";
+                return "PickupItem: Đèn Pin (Mở khóa Q/V)";
             }
 
             if (n.Contains("usb"))
@@ -985,7 +985,7 @@ namespace EvoDNA.EditorTools
                 PickupItem p = GetOrAdd<PickupItem>(item);
                 p.ConfigureItem("gear_knife", "Dao Phẫu Thuật", ItemCategory.Knife, 1);
                 EditorUtility.SetDirty(item);
-                return "PickupItem: Dao (Mở khóa phím E)";
+                return "PickupItem: Dao (Đổi bằng Cuộn chuột hoặc chọn nhanh [1-9])";
             }
 
             if (n.Contains("card") || n.Contains("keycard"))
@@ -1008,7 +1008,7 @@ namespace EvoDNA.EditorTools
             if (n.Contains("pin") || n.Contains("battery"))
             {
                 PickupItem p = GetOrAdd<PickupItem>(item);
-                p.ConfigureItem("item_battery", "Pin Đèn Pin", ItemCategory.Tool, 1);
+                p.ConfigureItem("item_battery", "Pin Đèn Pin", ItemCategory.Battery, 1);
                 EditorUtility.SetDirty(item);
                 return "PickupItem: Pin Đèn Pin";
             }
@@ -1213,6 +1213,115 @@ namespace EvoDNA.EditorTools
             }
 
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        }
+
+        [MenuItem("Evo-DNA/Nhiệm vụ: Tạo Tài Liệu & Vật Phẩm Sprint 1 (Sổ Blackwood 97805 + Nhật Ký + Băng Gạc)", false, 18)]
+        public static void Tool_CreateSprint1DocumentsAndMedical()
+        {
+            if (Application.isPlaying)
+            {
+                Debug.LogWarning("[Evo-DNA] Vui lòng tắt Play Mode trước khi chạy công cụ này!");
+                return;
+            }
+
+            GameObject playerObj = GameObject.Find("Player_POV");
+            Vector3 anchorPos = playerObj != null ? playerObj.transform.position : Vector3.zero;
+            Vector3 forward = playerObj != null ? playerObj.transform.forward : Vector3.forward;
+            Vector3 right = playerObj != null ? playerObj.transform.right : Vector3.right;
+
+            GameObject questRoot = GameObject.Find("EvoDNA_Quest_Items");
+            if (questRoot == null)
+            {
+                questRoot = new GameObject("EvoDNA_Quest_Items");
+            }
+
+            EnsureDocumentProp(
+                questRoot.transform,
+                "Doc_SoGhiChep_Blackwood",
+                "doc_blackwood_note",
+                "Sổ Ghi Chép - Tiến Sĩ Henry Blackwood",
+                "NHẬT KÝ PHÒNG THÍ NGHIỆM SƠ CẤP — TẦNG 1\n\n" +
+                "Hệ thống phong tỏa khẩn cấp đã tự động khóa cửa phòng bằng mật mã 5 chữ số.\n" +
+                "Ghi chú khẩn: Tôi đã viết lại mã mở khóa 97805 trên tấm bảng trắng trong phòng.\n" +
+                "Lưu ý: Nhập sai quá 3 lần sẽ hú còi báo động thu hút Kẻ Bò Trườn trong 15m và khóa bàn phím 10 giây.\n\n" +
+                "Hãy mang theo Đèn Pin [Q], Dao [Cuộn chuột] và Súng Lục [F] trước khi bước ra hành lang.",
+                anchorPos + forward * 1.45f - right * 0.35f + Vector3.up * 0.72f,
+                new Color(0.86f, 0.80f, 0.62f, 1f),
+                triggerStartQuest: true);
+
+            EnsureDocumentProp(
+                questRoot.transform,
+                "Doc_NhatKy_BaoVe_Tang1",
+                "doc_guard_log_floor1",
+                "Nhật Ký Bảo Vệ Tầng 1",
+                "BÁO CÁO CA TRỰC AN NINH — KHU VỰC TẦNG 1\n\n" +
+                "1. Kẻ Bò Trườn (Crawler) có thính giác cực nhạy: chạy nhanh [Shift] phát tiếng động 14m, bắn súng phát tiếng động 30m. Hãy cúi người [Ctrl] để giảm tiếng ồn xuống 2m.\n" +
+                "2. Nếu bị truy đuổi, có thể kéo vật nặng [Giữ Chuột Trái] chắn cửa hoặc chui vào tủ/gầm giường [E] — nhưng tuyệt đối đừng để nó nhìn thấy lúc bạn chui vào!\n" +
+                "3. Sau khi hạ gục quái, giữ [Chuột Trái 2s] gần xác phát sáng đỏ để hấp thụ DNA và kích hoạt năng lực bằng phím [X].",
+                anchorPos + forward * 1.45f + right * 0.35f + Vector3.up * 0.72f,
+                new Color(0.72f, 0.80f, 0.88f, 1f),
+                triggerStartQuest: false);
+
+            EnsureStarterPickup(
+                questRoot.transform,
+                "Pickup_BangGac_KhoiDau",
+                "Băng Gạc Y Tế (+25 HP)",
+                "item_bandage",
+                ItemCategory.Bandage,
+                anchorPos + forward * 1.15f - right * 0.75f + Vector3.up * 0.65f,
+                null,
+                new Color(0.92f, 0.94f, 0.96f, 1f),
+                new Vector3(0.18f, 0.08f, 0.14f));
+
+            // Đảm bảo có GameFlowManager sẵn trong Scene để tinh chỉnh Main Menu / Pause dễ dàng
+            if (Object.FindFirstObjectByType<GameFlowManager>() == null)
+            {
+                GameObject flowObj = new GameObject("EvoDNA_GameFlowManager");
+                flowObj.AddComponent<GameFlowManager>();
+                EditorUtility.SetDirty(flowObj);
+            }
+
+            EditorUtility.SetDirty(questRoot);
+            EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+            Debug.Log("[Evo-DNA] Đã tạo Sổ Ghi Chép Tiến Sĩ Blackwood (Mã 97805), Nhật Ký Bảo Vệ Tầng 1, Băng Gạc (+25 HP) trong 'EvoDNA_Quest_Items' và kiểm tra EvoDNA_GameFlowManager. Hãy kéo đặt vào vị trí mong muốn rồi Ctrl+S!");
+        }
+
+        private static void EnsureDocumentProp(
+            Transform parent,
+            string objName,
+            string docId,
+            string docTitle,
+            string docContent,
+            Vector3 worldPos,
+            Color tintColor,
+            bool triggerStartQuest)
+        {
+            Transform existing = parent.Find(objName);
+            GameObject go = existing != null ? existing.gameObject : null;
+            if (go == null)
+            {
+                go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                go.name = objName;
+                go.transform.SetParent(parent, true);
+                go.transform.position = worldPos;
+                go.transform.localScale = new Vector3(0.24f, 0.025f, 0.32f);
+
+                Renderer r = go.GetComponent<Renderer>();
+                if (r != null)
+                {
+                    Shader urp = Shader.Find("Universal Render Pipeline/Lit");
+                    Material mat = new Material(urp != null ? urp : Shader.Find("Standard"));
+                    if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tintColor);
+                    else mat.color = tintColor;
+                    r.sharedMaterial = mat;
+                }
+            }
+
+            BoxCollider bc = GetOrAdd<BoxCollider>(go);
+            bc.isTrigger = false;
+            DocumentItem doc = GetOrAdd<DocumentItem>(go);
+            doc.ConfigureDocument(docId, docTitle, docContent, triggerStartQuest);
+            EditorUtility.SetDirty(go);
         }
 
         [MenuItem("Evo-DNA/Nhiệm vụ: Tạo Vùng Kích Hoạt Nhiệm Vụ (ObjectiveTriggerZone)", false, 19)]
@@ -2498,6 +2607,7 @@ namespace EvoDNA.EditorTools
             }
 
             GetOrAdd<FlashlightController>(playerObj);
+            GetOrAdd<FlashlightBattery>(playerObj);
             PlayerHealth health = GetOrAdd<PlayerHealth>(playerObj);
             Texture2D bloodTex = AssetDatabase.LoadAssetAtPath<Texture2D>(BloodTexturePath);
             if (bloodTex != null) health.SetBloodTexture(bloodTex);

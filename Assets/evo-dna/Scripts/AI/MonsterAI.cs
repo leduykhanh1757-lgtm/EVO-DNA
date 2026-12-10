@@ -45,6 +45,8 @@ namespace EvoDNA.AI
         [SerializeField] private Transform[] patrolPoints;
         [SerializeField] private float patrolRadius = 8f;
         [SerializeField] private float waitAtPointTime = 2.0f;
+        [Tooltip("Tắt mặc định: Quái không tự mở cửa, chỉ người chơi bấm [E] mới mở được.")]
+        [SerializeField] private bool canOpenUnlockedDoors = false;
 
         [Header("Sensors (Base 1m Scale)")]
         [SerializeField] private float sightRange = 9f;
@@ -72,6 +74,7 @@ namespace EvoDNA.AI
         private readonly RaycastHit[] groundHits = new RaycastHit[8];
         private readonly RaycastHit[] sightHits = new RaycastHit[8];
         private readonly RaycastHit[] obstacleHits = new RaycastHit[8];
+        private readonly Collider[] nearbyDoorCols = new Collider[8];
         private readonly List<Vector3> discoveredWaypoints = new List<Vector3>(64);
         private NavMeshPath cachedNavPath;
 
@@ -80,6 +83,7 @@ namespace EvoDNA.AI
         private Vector3 targetDestination;
         private Vector3 lastIssuedNavDestination;
         private float repathTimer;
+        private float doorCheckTimer;
         private bool hasIssuedDestination;
         private Vector3 previousPatrolPoint;
         private Vector3 lastProgressCheckPos;
@@ -90,17 +94,56 @@ namespace EvoDNA.AI
         private float lostSightTimer;
         private float lastAttackTime;
         private bool isPlayerHidden;
+        private bool sawPlayerHide;
+        private Vector3 witnessedHidingPos;
         private bool isDnaAbsorbed;
         private bool isRevealedByUV;
         private float deadFloorY;
         private bool hasDeadFloorY;
+        private Light dnaRedGlowLight;
 
-        [Header("Stun Settings")]
+        [Header("Stun & GDD Timers")]
         [SerializeField] private float stunTimer = 0f;
+        [SerializeField] private float sightLossChaseSeconds = 8.0f;
+        [SerializeField] private float investigateSearchSeconds = 12.0f;
+
+        private static readonly HashSet<MonsterAI> ActiveMonsters = new HashSet<MonsterAI>();
+
+        public static int GetHighestAlertLevel()
+        {
+            int highest = 0;
+            foreach (MonsterAI m in ActiveMonsters)
+            {
+                if (m == null || !m.isActiveAndEnabled || m.IsDead) continue;
+                if (m.currentState == MonsterState.Chase || m.currentState == MonsterState.Attack) return 2;
+                if (m.currentState == MonsterState.Investigate) highest = 1;
+            }
+            return highest;
+        }
+
+        public static bool IsAnyMonsterAttackingNear(Vector3 pos, float radius)
+        {
+            float rSqr = radius * radius;
+            foreach (MonsterAI m in ActiveMonsters)
+            {
+                if (m == null || !m.isActiveAndEnabled || m.IsDead) continue;
+                if ((m.currentState == MonsterState.Attack || m.currentState == MonsterState.Chase) &&
+                    (m.transform.position - pos).sqrMagnitude <= rSqr)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         public bool IsStunned => stunTimer > 0f;
-
         public bool IsDead => currentState == MonsterState.Dead;
+        public bool IsUnawareOfPlayer => currentState == MonsterState.Patrol || currentState == MonsterState.Investigate;
+        public bool CanBeAbsorbed => currentState == MonsterState.Dead && !isDnaAbsorbed;
+        public MonsterAbilityType AbilityReward => variant == MonsterVariant.Crawler_Floor1
+            ? MonsterAbilityType.CrawlerDash
+            : MonsterAbilityType.InfiltratorCloak;
+        public MonsterVariant Variant => variant;
 
         private void Awake()
         {
@@ -132,6 +175,7 @@ namespace EvoDNA.AI
         private static void ResetStaticNavState()
         {
             runtimeNavMeshInstance = default;
+            ActiveMonsters.Clear();
         }
 
         private static GameObject FindActiveMapRoot()
@@ -421,6 +465,7 @@ namespace EvoDNA.AI
 
         private void OnEnable()
         {
+            ActiveMonsters.Add(this);
             GameEvents.OnNoiseEmitted += HandleNoiseHeard;
             GameEvents.OnPlayerHiddenChanged += HandlePlayerHiddenChanged;
             GameEvents.OnUVLightUpdated += HandleUVLightUpdated;
@@ -428,6 +473,7 @@ namespace EvoDNA.AI
 
         private void OnDisable()
         {
+            ActiveMonsters.Remove(this);
             GameEvents.OnNoiseEmitted -= HandleNoiseHeard;
             GameEvents.OnPlayerHiddenChanged -= HandlePlayerHiddenChanged;
             GameEvents.OnUVLightUpdated -= HandleUVLightUpdated;
@@ -435,8 +481,17 @@ namespace EvoDNA.AI
 
         private void Update()
         {
+            if (GameFlowManager.IsGameplayBlocked)
+            {
+                return;
+            }
+
             if (currentState == MonsterState.Dead)
             {
+                if (dnaRedGlowLight != null && !isDnaAbsorbed)
+                {
+                    dnaRedGlowLight.intensity = 1.6f + Mathf.Sin(Time.time * 4.2f) * 0.75f;
+                }
                 return;
             }
 
@@ -465,6 +520,11 @@ namespace EvoDNA.AI
             }
 
             float scale = Mathf.Max(0.1f, transform.localScale.y);
+
+            if (canOpenUnlockedDoors)
+            {
+                TryOpenNearbyUnlockedDoor(scale);
+            }
 
             if (CanSeePlayer(scale))
             {
@@ -629,6 +689,25 @@ namespace EvoDNA.AI
             MoveTowards(targetDestination, walkSpeed * scale, scale, 0.5f);
         }
 
+        private void TryOpenNearbyUnlockedDoor(float scale)
+        {
+            doorCheckTimer -= Time.deltaTime;
+            if (doorCheckTimer > 0f) return;
+            doorCheckTimer = 0.4f;
+
+            Vector3 checkPos = transform.position + transform.forward * (0.85f * scale) + Vector3.up * (1.0f * scale);
+            int hitCount = Physics.OverlapSphereNonAlloc(checkPos, 1.15f * scale, nearbyDoorCols, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < hitCount; i++)
+            {
+                if (nearbyDoorCols[i] == null) continue;
+                DoorController door = nearbyDoorCols[i].GetComponentInParent<DoorController>();
+                if (door != null && !door.IsOpen && !door.IsLockedForMonster)
+                {
+                    door.TryOpenByMonster();
+                }
+            }
+        }
+
         private void UpdateInvestigate(float scale)
         {
             if (HasReachedOrBlockedOnPath(scale, 1.45f * scale))
@@ -638,7 +717,7 @@ namespace EvoDNA.AI
                 // Quay đầu dò xét xung quanh kỹ hơn khi tới điểm có tiếng động hoặc dấu vết người chơi
                 transform.Rotate(0f, Mathf.Sin(stateTimer * 3.8f) * 65f * Time.deltaTime, 0f);
 
-                if (stateTimer >= 3.0f)
+                if (stateTimer >= investigateSearchSeconds)
                 {
                     stateTimer = 0f;
                     currentState = MonsterState.Patrol;
@@ -689,8 +768,25 @@ namespace EvoDNA.AI
 
         private void UpdateChase(float scale)
         {
+            // GDD Bảng 8.10: Nếu quái nhìn thấy người chơi chui vào điểm ẩn nấp -> lao tới lôi ra ngoài!
+            if (sawPlayerHide && HidingSpot.ActivePlayerHidingSpot != null)
+            {
+                Vector3 hideDiff = witnessedHidingPos - transform.position;
+                hideDiff.y = 0f;
+                if (hideDiff.sqrMagnitude <= (2.3f * scale) * (2.3f * scale))
+                {
+                    sawPlayerHide = false;
+                    HidingSpot.ActivePlayerHidingSpot.ForcePullPlayerOut(30f);
+                    return;
+                }
+
+                MoveTowards(witnessedHidingPos, chaseSpeed * scale, scale, 1.0f);
+                return;
+            }
+
             if (playerTransform == null || isPlayerHidden)
             {
+                sawPlayerHide = false;
                 currentState = MonsterState.Investigate;
                 stateTimer = 0f;
                 return;
@@ -705,8 +801,8 @@ namespace EvoDNA.AI
             else
             {
                 lostSightTimer += Time.deltaTime;
-                // Trong 2.5 giây đầu sau khi khuất góc tường, NavMeshAgent vẫn tiếp tục truy đuổi theo đường đi qua các khúc cua
-                if (lostSightTimer <= 2.5f)
+                // GDD 8.3: Quái mất dấu khi không nhìn thấy liên tục 8 giây -> chuyển sang tìm kiếm xung quanh
+                if (lostSightTimer <= sightLossChaseSeconds)
                 {
                     targetDestination = playerTransform.position;
                 }
@@ -1205,6 +1301,26 @@ namespace EvoDNA.AI
         private void HandlePlayerHiddenChanged(bool hidden)
         {
             isPlayerHidden = hidden;
+
+            if (!hidden)
+            {
+                sawPlayerHide = false;
+                return;
+            }
+
+            // GDD Bảng 8.10: Nếu quái đang nhìn thấy người chơi lúc chui vào tủ/gầm giường -> ghi nhớ để tới lôi ra
+            if (currentState != MonsterState.Dead && HidingSpot.ActivePlayerHidingSpot != null && playerTransform != null)
+            {
+                float scale = Mathf.Max(0.5f, transform.localScale.y);
+                bool closeOrChasing = currentState == MonsterState.Chase || currentState == MonsterState.Attack;
+                if (closeOrChasing && HasClearLineOfSightToPlayer(scale))
+                {
+                    sawPlayerHide = true;
+                    witnessedHidingPos = HidingSpot.ActivePlayerHidingSpot.transform.position;
+                    currentState = MonsterState.Chase;
+                    SetAgentDestination(witnessedHidingPos, forceRepath: true);
+                }
+            }
         }
 
         private void HandleUVLightUpdated(bool isUVActive, Transform lightTransform, float range, float spotAngle)
@@ -1298,7 +1414,7 @@ namespace EvoDNA.AI
                 navAgent.enabled = false;
             }
 
-            // Hạ thấp CapsuleCollider để người chơi bước qua được nhưng vẫn ngắm bấm [F] hấp thụ DNA dễ dàng
+            // Hạ thấp CapsuleCollider để người chơi bước qua được nhưng vẫn ngắm giữ [Chuột Trái 2s] hấp thụ DNA dễ dàng
             if (selfCollider is CapsuleCollider cap)
             {
                 cap.height = 0.45f;
@@ -1323,6 +1439,42 @@ namespace EvoDNA.AI
             if (animator != null) animator.speed = 1f;
             animator.SetBool(IsDeadHash, true);
             UpdateInfiltratorVisibility();
+
+            // GDD 6.3: Xác quái phát sáng mạch DNA đỏ để người chơi giữ Chuột Trái 2s hấp thụ
+            CreateRedDnaGlow();
+
+            // GDD SB5: Lần đầu hạ Kẻ Bò Trườn ở Tầng 1 tự kích hoạt sự kiện ký sinh nếu người chơi chưa có năng lực nào
+            if (variant == MonsterVariant.Crawler_Floor1 && playerTransform != null)
+            {
+                DNAAbilitySystem dna = playerTransform.GetComponent<DNAAbilitySystem>();
+                if (dna != null && dna.TryTriggerFirstParasiteEvent())
+                {
+                    MarkDnaAbsorbed();
+                }
+            }
+        }
+
+        private void CreateRedDnaGlow()
+        {
+            if (isDnaAbsorbed || dnaRedGlowLight != null) return;
+            GameObject glowObj = new GameObject("DNA_RedGlow");
+            glowObj.transform.SetParent(transform, false);
+            glowObj.transform.localPosition = new Vector3(0f, 0.45f, 0f);
+            dnaRedGlowLight = glowObj.AddComponent<Light>();
+            dnaRedGlowLight.type = LightType.Point;
+            dnaRedGlowLight.color = new Color(1.0f, 0.14f, 0.18f, 1f);
+            dnaRedGlowLight.range = 2.6f;
+            dnaRedGlowLight.intensity = 1.8f;
+            dnaRedGlowLight.shadows = LightShadows.None;
+        }
+
+        public void MarkDnaAbsorbed()
+        {
+            isDnaAbsorbed = true;
+            if (dnaRedGlowLight != null)
+            {
+                dnaRedGlowLight.enabled = false;
+            }
         }
 
         public string GetInteractPrompt()
@@ -1332,25 +1484,16 @@ namespace EvoDNA.AI
                 return string.Empty;
             }
 
-            string abilityName = variant == MonsterVariant.Crawler_Floor1 ? "Lướt Nhanh (Dash)" : "Tàng Hình (Cloak)";
-            return $"[Click / F] Hấp thụ DNA: {abilityName}";
+            string abilityName = variant == MonsterVariant.Crawler_Floor1 ? "Lướt Nhanh (Dash)" : "Tàng Hình (Invisibility)";
+            return $"[Giữ Chuột Trái 2s] Hấp thụ DNA: {abilityName}";
         }
 
         public void Interact(GameObject interactor)
         {
-            if (currentState != MonsterState.Dead || isDnaAbsorbed || interactor == null)
+            // Hấp thụ DNA được xử lý bằng Giữ Chuột Trái 2 giây qua InteractionRaycast + DNAAbilitySystem (GDD Hình 6.1)
+            if (CanBeAbsorbed)
             {
-                return;
-            }
-
-            DNAAbilitySystem dnaSystem = interactor.GetComponent<DNAAbilitySystem>();
-            if (dnaSystem != null)
-            {
-                MonsterAbilityType ability = variant == MonsterVariant.Crawler_Floor1
-                    ? MonsterAbilityType.CrawlerDash
-                    : MonsterAbilityType.InfiltratorCloak;
-                dnaSystem.CopyAbility(ability);
-                isDnaAbsorbed = true;
+                EvoDNA.UI.GameHUDManager.Instance.ShowNotification("Hãy đứng gần (<= 1.5m) và GIỮ CHUỘT TRÁI 2 giây để hấp thụ DNA!", 2.2f);
             }
         }
     }

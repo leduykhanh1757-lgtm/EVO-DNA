@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.Systems;
+using EvoDNA.UI;
 
 namespace EvoDNA.Player
 {
@@ -8,47 +9,88 @@ namespace EvoDNA.Player
     [RequireComponent(typeof(CharacterController))]
     public class FirstPersonController : MonoBehaviour
     {
-        [Header("World Scale Synchronization (Đồng bộ kích thước với Map)")]
-        [Tooltip("Tỷ lệ kích thước nhân vật so với môi trường (Chuẩn Unity 1x = 1.0)")]
+        [Header("World Scale Synchronization (Chuẩn Unity 1x = 1.0)")]
         [SerializeField] private float playerWorldScale = 1f;
 
         [Header("References")]
         [SerializeField] private Transform cameraRoot;
 
-        [Header("Movement Settings (Base 1m Scale)")]
-        [SerializeField] private float walkSpeed = 4.2f;
-        [SerializeField] private float sprintSpeed = 7.6f;
-        [SerializeField] private float crouchSpeed = 2.2f;
-        [SerializeField] private float jumpHeight = 1.25f;
+        [Header("Movement Settings (GDD Table 6.2 - Base 1m Scale)")]
+        [SerializeField] private float walkSpeed = 3.5f;
+        [SerializeField] private float sprintSpeed = 6.0f;
+        [SerializeField] private float crouchSpeed = 1.8f;
+        [SerializeField] private float heavyDragSpeed = 1.75f;
+        [SerializeField] private float jumpHeight = 0.9f;
         [SerializeField] private float gravity = -19.62f;
 
-        [Header("Character Proportions (Base 1m Scale)")]
-        [SerializeField] private float standingHeight = 1.85f;
+        [Header("Stamina Settings (GDD)")]
+        [SerializeField] private float maxStamina = 100f;
+        [SerializeField] private float staminaDrainPerSecond = 24f;
+        [SerializeField] private float staminaRegenPerSecond = 18f;
+        [SerializeField] private float staminaExhaustThreshold = 15f;
+
+        [Header("Character Proportions (GDD Table 6.2)")]
+        [SerializeField] private float standingHeight = 1.8f;
         [SerializeField] private float crouchingHeight = 1.0f;
         [SerializeField] private float characterRadius = 0.32f;
         [SerializeField] private float crouchTransitionSpeed = 10f;
 
-        [Header("Look Settings")]
+        [Header("Camera Look, Head-bob & Shake")]
         [SerializeField] private float mouseSensitivity = 0.15f;
+        [SerializeField] private bool invertMouseY = false;
         [SerializeField] private float maxLookAngle = 85f;
+        [SerializeField] private float headBobFrequency = 9.5f;
+        [SerializeField] private float headBobAmplitude = 0.032f;
 
-        [Header("Stealth & Noise Radius (Base 1m Scale)")]
+        [Header("Stealth & Noise Radius (GDD Table 6.2)")]
+        [SerializeField] private float crouchNoiseRadius = 2f;
         [SerializeField] private float walkNoiseRadius = 6f;
-        [SerializeField] private float sprintNoiseRadius = 18f;
+        [SerializeField] private float sprintNoiseRadius = 14f;
+        [SerializeField] private float jumpLandNoiseRadius = 8f;
         [SerializeField] private float noiseInterval = 0.35f;
 
         private CharacterController controller;
+        private PlayerHealth playerHealth;
         private Vector3 velocity;
         private float verticalRotation;
         private float noiseTimer;
+
+        // Stamina
+        private float currentStamina;
+        private bool isStaminaExhausted;
+
+        // Dash Burst + Speed Boost (GDD Table 6.4)
+        private bool isDashBursting;
+        private Vector3 dashBurstDir;
+        private float dashBurstRemaining;
+        private float dashBurstSpeed;
         private float dashSpeedMultiplier = 1f;
-        private float dashEndTime;
+        private float dashBoostEndTime;
+
+        // Head-bob & Camera Shake
+        private float bobTimer;
+        private float baseCamEyeY;
+        private float shakeTimer;
+        private float shakeDuration;
+        private float shakeMagnitude;
+
+        // State locks
         private bool isMovementLocked;
         private bool isHidden;
+        private bool isDraggingHeavyProp;
+        private bool isHealingLock;
+        private bool isAbsorbingLock;
+        private bool wasGroundedLastFrame = true;
 
         public bool IsHidden => isHidden;
         public bool IsCrouching { get; private set; }
         public bool IsSprinting { get; private set; }
+        public bool IsDraggingHeavyProp => isDraggingHeavyProp;
+        public bool IsDashInvulnerable => isDashBursting;
+        public float CurrentStamina => currentStamina;
+        public float MaxStamina => maxStamina;
+        public float MouseSensitivity => mouseSensitivity;
+        public bool InvertMouseY => invertMouseY;
         public Transform CameraRoot => cameraRoot;
         public float PlayerWorldScale => playerWorldScale;
 
@@ -56,8 +98,11 @@ namespace EvoDNA.Player
         {
             playerWorldScale = Mathf.Max(0.1f, playerWorldScale);
             transform.localScale = Vector3.one * playerWorldScale;
+            currentStamina = maxStamina;
 
             controller = GetComponent<CharacterController>();
+            playerHealth = GetComponent<PlayerHealth>();
+
             if (controller != null)
             {
                 controller.height = standingHeight;
@@ -71,41 +116,49 @@ namespace EvoDNA.Player
                 cameraRoot = Camera.main.transform;
             }
 
+            baseCamEyeY = standingHeight * 0.91f;
             if (cameraRoot != null)
             {
-                cameraRoot.localPosition = new Vector3(0f, standingHeight * 0.9f, 0f);
+                cameraRoot.localPosition = new Vector3(0f, baseCamEyeY, 0f);
             }
+        }
+
+        private void OnEnable()
+        {
+            GameEvents.OnPlayerDamaged += HandlePlayerDamaged;
+        }
+
+        private void OnDisable()
+        {
+            GameEvents.OnPlayerDamaged -= HandlePlayerDamaged;
         }
 
         private void Start()
         {
-            Cursor.lockState = CursorLockMode.Locked;
-            Cursor.visible = false;
+            GameEvents.RaisePlayerStaminaChanged(currentStamina, maxStamina);
+        }
+
+        private void HandlePlayerDamaged(float dmg)
+        {
+            TriggerCameraShake(0.3f, 0.085f);
         }
 
         private void Update()
         {
-            HandleCursorToggle();
+            if (GameFlowManager.IsGameplayBlocked)
+            {
+                return;
+            }
 
-            if (isMovementLocked)
+            if (isMovementLocked || isAbsorbingLock)
             {
                 HandleLook();
+                UpdateCameraEffects(false, 1f);
                 return;
             }
 
             HandleLook();
             HandleMovement();
-        }
-
-        private void HandleCursorToggle()
-        {
-            Keyboard kb = Keyboard.current;
-            if (kb != null && kb.escapeKey.wasPressedThisFrame)
-            {
-                bool locked = Cursor.lockState == CursorLockMode.Locked;
-                Cursor.lockState = locked ? CursorLockMode.None : CursorLockMode.Locked;
-                Cursor.visible = locked;
-            }
         }
 
         private void HandleLook()
@@ -122,8 +175,11 @@ namespace EvoDNA.Player
             }
 
             Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity;
-            verticalRotation -= delta.y;
-            verticalRotation = Mathf.Clamp(verticalRotation, -maxLookAngle, maxLookAngle);
+            float ySign = invertMouseY ? 1f : -1f;
+            verticalRotation += delta.y * ySign;
+
+            float pitchLimit = isHidden ? 38f : maxLookAngle;
+            verticalRotation = Mathf.Clamp(verticalRotation, -pitchLimit, pitchLimit);
 
             cameraRoot.localRotation = Quaternion.Euler(verticalRotation, 0f, 0f);
             transform.Rotate(Vector3.up * delta.x);
@@ -140,9 +196,32 @@ namespace EvoDNA.Player
             float scaleFactor = Mathf.Max(1f, transform.localScale.y);
             bool grounded = controller.isGrounded;
 
+            // Tiếng tiếp đất sau khi nhảy (GDD: bán kính 8m)
+            if (grounded && !wasGroundedLastFrame && velocity.y < -3.5f * scaleFactor)
+            {
+                GameEvents.RaiseNoiseEmitted(transform.position, jumpLandNoiseRadius * scaleFactor);
+            }
+            wasGroundedLastFrame = grounded;
+
             if (grounded && velocity.y < 0f)
             {
                 velocity.y = -2f * scaleFactor;
+            }
+
+            // 1. Nếu đang trong cú lao 4m của năng lực Dash (0.3s)
+            if (isDashBursting)
+            {
+                float step = Mathf.Min(Time.deltaTime, dashBurstRemaining);
+                dashBurstRemaining -= Time.deltaTime;
+                controller.Move(dashBurstDir * (dashBurstSpeed * scaleFactor * step));
+                if (dashBurstRemaining <= 0f)
+                {
+                    isDashBursting = false;
+                }
+                velocity.y += (gravity * scaleFactor) * Time.deltaTime;
+                controller.Move(velocity * Time.deltaTime);
+                UpdateCameraEffects(true, 1.5f);
+                return;
             }
 
             float moveX = 0f;
@@ -152,65 +231,220 @@ namespace EvoDNA.Player
             if (kb.wKey.isPressed) moveZ += 1f;
             if (kb.sKey.isPressed) moveZ -= 1f;
 
-            IsCrouching = kb.leftCtrlKey.isPressed || kb.cKey.isPressed;
-            bool isMovingInput = Mathf.Abs(moveX) > 0.01f || Mathf.Abs(moveZ) > 0.01f;
-            IsSprinting = !IsCrouching && kb.leftShiftKey.isPressed && isMovingInput;
+            bool wantsCrouch = !isDraggingHeavyProp && (kb.leftCtrlKey.isPressed || kb.cKey.isPressed);
+            if (!wantsCrouch && IsCrouching && !CanStandUp(scaleFactor))
+            {
+                wantsCrouch = true;
+            }
+            IsCrouching = wantsCrouch;
 
+            bool isMovingInput = Mathf.Abs(moveX) > 0.01f || Mathf.Abs(moveZ) > 0.01f;
+            bool hasDashFreeStamina = Time.time <= dashBoostEndTime;
+            bool canSprint = !IsCrouching && !isDraggingHeavyProp && !isHealingLock && isMovingInput &&
+                             (hasDashFreeStamina || (!isStaminaExhausted && currentStamina > 0.5f));
+            IsSprinting = canSprint && kb.leftShiftKey.isPressed;
+
+            // Cập nhật thể lực (Stamina)
+            float prevStamina = currentStamina;
+            if (IsSprinting && !hasDashFreeStamina)
+            {
+                currentStamina = Mathf.Max(0f, currentStamina - staminaDrainPerSecond * Time.deltaTime);
+                if (currentStamina <= 0.1f)
+                {
+                    isStaminaExhausted = true;
+                }
+            }
+            else if (currentStamina < maxStamina)
+            {
+                currentStamina = Mathf.Min(maxStamina, currentStamina + staminaRegenPerSecond * Time.deltaTime);
+                if (isStaminaExhausted && currentStamina >= staminaExhaustThreshold)
+                {
+                    isStaminaExhausted = false;
+                }
+            }
+
+            if (!Mathf.Approximately(prevStamina, currentStamina))
+            {
+                GameEvents.RaisePlayerStaminaChanged(currentStamina, maxStamina);
+            }
+
+            // Chiều cao CharacterController (Đứng 1.8m / Cúi 1.0m)
             float targetHeight = IsCrouching ? crouchingHeight : standingHeight;
             controller.height = Mathf.Lerp(controller.height, targetHeight, Time.deltaTime * crouchTransitionSpeed);
             controller.center = new Vector3(0f, controller.height * 0.5f, 0f);
+            baseCamEyeY = Mathf.Lerp(baseCamEyeY, IsCrouching ? 0.9f : 1.65f, Time.deltaTime * crouchTransitionSpeed);
 
-            if (cameraRoot != null)
-            {
-                Vector3 camLocalPos = cameraRoot.localPosition;
-                camLocalPos.y = Mathf.Lerp(camLocalPos.y, controller.height * 0.9f, Time.deltaTime * crouchTransitionSpeed);
-                cameraRoot.localPosition = camLocalPos;
-            }
-
-            if (Time.time > dashEndTime)
+            if (Time.time > dashBoostEndTime)
             {
                 dashSpeedMultiplier = 1f;
             }
 
             float currentSpeed = walkSpeed;
-            if (IsCrouching)
+            if (isDraggingHeavyProp)
+            {
+                currentSpeed = heavyDragSpeed;
+            }
+            else if (IsCrouching)
             {
                 currentSpeed = crouchSpeed;
             }
             else if (IsSprinting)
             {
                 currentSpeed = sprintSpeed;
+                // GDD Bảng 6.2: Máu <= 30 HP giảm 20% tốc độ chạy
+                if (playerHealth != null && playerHealth.IsLowHealth)
+                {
+                    currentSpeed *= 0.8f;
+                }
             }
 
             Vector3 moveDir = (transform.right * moveX + transform.forward * moveZ).normalized;
-            controller.Move(moveDir * (currentSpeed * dashSpeedMultiplier * scaleFactor * Time.deltaTime));
+            float speedMul = isDraggingHeavyProp ? 1f : dashSpeedMultiplier;
+            controller.Move(moveDir * (currentSpeed * speedMul * scaleFactor * Time.deltaTime));
 
-            if (grounded && kb.spaceKey.wasPressedThisFrame && !IsCrouching)
+            // Nhảy (không nhảy được khi đang cúi hoặc kéo vật nặng)
+            if (grounded && kb.spaceKey.wasPressedThisFrame && !IsCrouching && !isDraggingHeavyProp && !isHealingLock)
             {
                 velocity.y = Mathf.Sqrt(jumpHeight * scaleFactor * -2f * (gravity * scaleFactor));
-                GameEvents.RaiseNoiseEmitted(transform.position, walkNoiseRadius * scaleFactor);
             }
 
             velocity.y += (gravity * scaleFactor) * Time.deltaTime;
             controller.Move(velocity * Time.deltaTime);
 
-            // Phát tiếng động cho Quái (Crawler nghe tiếng bước chân)
-            if (grounded && moveDir.sqrMagnitude > 0.1f && !IsCrouching)
+            float bobFactor = IsSprinting ? 1.45f : (IsCrouching ? 0.55f : 1.0f);
+            UpdateCameraEffects(grounded && moveDir.sqrMagnitude > 0.1f, bobFactor);
+
+            // Phát tiếng động theo GDD (Cúi 2m | Đi bộ 6m | Chạy 14m)
+            if (grounded && moveDir.sqrMagnitude > 0.1f)
             {
                 noiseTimer -= Time.deltaTime;
                 if (noiseTimer <= 0f)
                 {
                     noiseTimer = noiseInterval;
-                    float radius = (IsSprinting ? sprintNoiseRadius : walkNoiseRadius) * scaleFactor;
-                    GameEvents.RaiseNoiseEmitted(transform.position, radius);
+                    float radius = IsSprinting ? sprintNoiseRadius : (IsCrouching ? crouchNoiseRadius : walkNoiseRadius);
+                    GameEvents.RaiseNoiseEmitted(transform.position, radius * scaleFactor);
                 }
             }
+        }
+
+        private bool CanStandUp(float scaleFactor)
+        {
+            Vector3 headCheckOrigin = transform.position + Vector3.up * (crouchingHeight * scaleFactor);
+            float checkDist = (standingHeight - crouchingHeight) * scaleFactor;
+            return !Physics.SphereCast(headCheckOrigin, characterRadius * 0.85f * scaleFactor, Vector3.up, out _, checkDist, ~0, QueryTriggerInteraction.Ignore);
+        }
+
+        private void UpdateCameraEffects(bool isMovingOnGround, float bobSpeedFactor)
+        {
+            if (cameraRoot == null) return;
+
+            float bobOffsetY = 0f;
+            float bobOffsetX = 0f;
+            if (isMovingOnGround && !isHidden)
+            {
+                bobTimer += Time.deltaTime * headBobFrequency * bobSpeedFactor;
+                bobOffsetY = Mathf.Sin(bobTimer) * headBobAmplitude * bobSpeedFactor;
+                bobOffsetX = Mathf.Cos(bobTimer * 0.5f) * headBobAmplitude * 0.45f * bobSpeedFactor;
+            }
+            else
+            {
+                bobTimer = 0f;
+            }
+
+            Vector3 shakeOffset = Vector3.zero;
+            if (shakeTimer > 0f)
+            {
+                shakeTimer = Mathf.Max(0f, shakeTimer - Time.deltaTime);
+                float strength = (shakeDuration > 0.001f ? (shakeTimer / shakeDuration) : 0f) * shakeMagnitude;
+                shakeOffset = new Vector3(
+                    Random.Range(-strength, strength),
+                    Random.Range(-strength, strength),
+                    0f);
+            }
+
+            Vector3 targetPos = new Vector3(bobOffsetX, baseCamEyeY + bobOffsetY, 0f) + shakeOffset;
+            cameraRoot.localPosition = Vector3.Lerp(cameraRoot.localPosition, targetPos, Time.deltaTime * 18f);
+        }
+
+        public void TriggerCameraShake(float duration = 0.3f, float magnitude = 0.08f)
+        {
+            shakeDuration = Mathf.Max(0.05f, duration);
+            shakeMagnitude = shakeTimer > 0f ? Mathf.Max(shakeMagnitude, magnitude) : magnitude;
+            shakeTimer = shakeDuration;
+        }
+
+        /// <summary>
+        /// GDD Bảng 6.4 - Lướt nhanh (Dash):
+        /// Lao 4m trong 0.3s (bất tử lúc lao), sau đó tăng tốc 1.5x tốc độ chạy trong 3s không tốn thể lực.
+        /// </summary>
+        public void TriggerDashBurst(float burstDistance, float burstDuration, float postSpeedMultiplier, float postBoostDuration)
+        {
+            Keyboard kb = Keyboard.current;
+            Vector3 dir = transform.forward;
+            if (kb != null)
+            {
+                float mx = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
+                float mz = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
+                Vector3 inputDir = transform.right * mx + transform.forward * mz;
+                if (inputDir.sqrMagnitude > 0.01f)
+                {
+                    dir = inputDir.normalized;
+                }
+            }
+
+            isDashBursting = true;
+            dashBurstDir = dir;
+            dashBurstRemaining = Mathf.Max(0.1f, burstDuration);
+            dashBurstSpeed = burstDistance / dashBurstRemaining;
+
+            dashSpeedMultiplier = postSpeedMultiplier;
+            dashBoostEndTime = Time.time + burstDuration + postBoostDuration;
         }
 
         public void TriggerDash(float multiplier, float duration)
         {
             dashSpeedMultiplier = multiplier;
-            dashEndTime = Time.time + duration;
+            dashBoostEndTime = Time.time + duration;
+        }
+
+        public void SetDraggingHeavyProp(bool dragging)
+        {
+            isDraggingHeavyProp = dragging;
+            if (dragging)
+            {
+                IsSprinting = false;
+            }
+        }
+
+        public void SetHealingLock(bool healing)
+        {
+            isHealingLock = healing;
+            if (healing)
+            {
+                IsSprinting = false;
+            }
+        }
+
+        public void SetAbsorbingLock(bool absorbing)
+        {
+            isAbsorbingLock = absorbing;
+        }
+
+        public void SetMouseSensitivity(float newSensitivity)
+        {
+            mouseSensitivity = Mathf.Clamp(newSensitivity, 0.03f, 0.6f);
+        }
+
+        public void SetInvertY(bool invert)
+        {
+            invertMouseY = invert;
+        }
+
+        public void ResetStaminaFull()
+        {
+            currentStamina = maxStamina;
+            isStaminaExhausted = false;
+            GameEvents.RaisePlayerStaminaChanged(currentStamina, maxStamina);
         }
 
         public void SetHiddenState(bool hidden, bool lockMovement)

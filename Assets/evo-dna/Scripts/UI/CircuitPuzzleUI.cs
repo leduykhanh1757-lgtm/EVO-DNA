@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
+using EvoDNA.Systems;
 
 namespace EvoDNA.UI
 {
@@ -170,6 +171,7 @@ namespace EvoDNA.UI
             {
                 if (kb.escapeKey.wasPressedThisFrame)
                 {
+                    GameFlowManager.ConsumeEscapeThisFrame();
                     Close(invokeClosedCallback: true);
                     return;
                 }

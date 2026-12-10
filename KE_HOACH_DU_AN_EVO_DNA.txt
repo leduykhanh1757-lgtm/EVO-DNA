@@ -1,212 +1,208 @@
 ================================================================================
-              KẾ HOẠCH PHÁT TRIỂN DỰ ÁN & LỘ TRÌNH DEMO: EVO-DNA
-        Thể loại: Kinh dị sinh tồn / Giải đố góc nhìn thứ nhất (3D First-Person POV)
+         KẾ HOẠCH PHÁT TRIỂN DỰ ÁN & LỘ TRÌNH THỰC THI: EVO-DNA (v2.0)
+     Cập nhật đối chiếu trực tiếp từ GDD v1.0 (Báo cáo) & Tiến độ Code thực tế
+       Thể loại: Kinh dị sinh tồn / Giải đố 3D góc nhìn thứ nhất (Unity 6)
 ================================================================================
 
-I. ĐÁNH GIÁ TÀI NGUYÊN HIỆN CÓ TRONG PROJECT (CURRENT ASSETS)
+I. THÔNG TIN DỰ ÁN & PHÂN CÔNG 4 DEVELOPER (THEO TÀI LIỆU NHÓM)
 --------------------------------------------------------------------------------
-Hiện tại trong thư mục `Assets/evo-dna` của nhóm đã có sẵn các tài nguyên rất tốt
-để bắt đầu làm ngay một bản Vertical Slice (Demo chơi thử hoàn chỉnh Tầng 1):
-
-1. Môi trường (`Assets/evo-dna/Environement/Demo_moitruong_Tang1_1211.fbx`):
-   - Đã bóc tách đầy đủ 105 Texture và gắn chuẩn 61 Material.
-   - Đã có sẵn các vật thể quan trọng phục vụ trực tiếp cho Gameplay:
-     + Phòng thí nghiệm (`ChemLab`), Bàn mổ (`DissectionTable`), Giường bệnh (`Mattress`),
-       Ghế truyền dịch (`DripChair`).
-     + Tủ sắt (`M_Locker`), Tủ y tế (`M_LockerMed`), Kệ đồ (`M_Shelfs`) -> Dùng làm nơi
-       giấu đồ và điểm Ẩn Nấp (Hiding Spot).
-     + Cửa điện (`electric_door`, `Door.001`), Khung cửa (`doorFrame`), Bảng mã (`keyPad`)
-       -> Dùng cho hệ thống khóa cửa, Thẻ từ và Giải đố mật mã.
-     + Thang máy (`ElevatorFloor`, `ElevatorMetal`, `ElevatorScreen`, `Buttons`) -> Điểm
-       mục tiêu cuối Tầng 1 để chuyển sang Tầng Hầm / Tầng 2.
-
-2. Quái vật (`Assets/evo-dna/Monster/Parasite L Starkie.fbx`):
-   - Đã có đầy đủ Model, Material (Diffuse + Normal + Specular) và 5 Animation:
-     + `Mutant Walking` (Đi tuần tra / Tìm kiếm)
-     + `Mutant Run` (Rượt đuổi khi phát hiện người chơi hoặc nghe tiếng động lớn)
-     + `Mutant Swiping` (Đòn đánh cào cận chiến)
-     + `Jump Attack` (Đòn vồ tầm trung / Jumpscare)
-     + `Mutant Dying` (Chết -> Kích hoạt cho phép người chơi Hấp thụ DNA)
-
-3. Lợi thế của góc nhìn thứ nhất (First-Person POV):
-   - KHÔNG CẦN model nhân vật chính toàn thân phức tạp.
-   - Chỉ cần Capsule `CharacterController` + `Main Camera` đặt ngang tầm mắt + `Spot Light`
-     làm Đèn pin + UI tâm ngắm (Crosshair) và 2 cánh tay (hoặc vũ khí gắn trước Camera).
+- Engine / Ngôn ngữ : Unity 6 (URP), C#, Blender, Git + GitHub + Git LFS
+- Nền tảng mục tiêu : PC (Windows), tối thiểu 60 FPS @ 1920x1080 (Medium)
+- Tiến trình map    : Tầng 1 -> Tầng hầm -> Tầng 2 -> Quay lại Tầng hầm (Boss)
+- Phân công 4 Dev   :
+  + Dev 1 (Tech Lead - Player & Interaction): Điều khiển FPS, Camera, Raycast,
+    kéo/đẩy vật thể, ẩn nấp, đèn pin & tích hợp nhánh main.
+  + Dev 2 (Monster & Combat): AI Crawler, Infiltrator, Boss Subject Zero,
+    máu/sát thương, dao, súng, bẫy môi trường & tương tác hóa chất.
+  + Dev 3 (Inventory & Quest): Hành trang 9 ô, tài liệu, vật phẩm nhiệm vụ,
+    7 câu đố (CĐ1-CĐ7), thang máy, cầu chì/điện, cơ chế Hấp thụ & Sao chép DNA.
+  + Dev 4 (UI & Game Systems): Main Menu, Pause, Settings, Loading, Game Over,
+    Credits, HUD tối giản, Save/Load JSON (3 khe lưu, CP1-CP7, SR1-SR2), Audio.
 
 
 ================================================================================
-II. NÊN LÀM GÌ TRƯỚC CHO BẢN DEMO ĐẦU TIÊN? (6 HẠNG MỤC ƯU TIÊN SỐ 1)
+II. HIỆN TRẠNG THỰC TẾ TRÊN NHÁNH `main` (ĐỐI CHIẾU VỚI GDD v1.0)
 ================================================================================
-Thay vì làm dàn trải cả 3 tầng cùng lúc, nhóm nên tập trung làm hoàn chỉnh
-"BẢN DEMO TẦNG 1 (VERTICAL SLICE - 10 ĐẾN 15 PHÚT CHƠI)" theo thứ tự 6 bước sau:
+Ký hiệu: [x] Đã có & chạy ổn  |  [~] Đã có cơ bản, cần nâng cấp theo GDD  |  [ ] Chưa làm
 
-BƯỚC 1: Chuẩn hóa Map Tầng 1 & Va chạm (Colliders)
-   - Bật `Generate Colliders` trong Import Settings của `Demo_moitruong_Tang1_1211.fbx`
-     (hoặc gắn BoxCollider cho Sàn, Tường, Cửa) để nhân vật không bị rơi xuyên sàn.
-   - Tách riêng các cánh cửa (`Door.001`, `electric_door`) hoặc gắn script xoay/trượt
-     để có thể đóng/mở được khi giải đố.
-   - Đồng bộ lại tỷ lệ (Scale) giữa Map Tầng 1, Nhân vật POV và Quái `Parasite L Starkie`.
+1. Môi trường & Công cụ Editor
+   [x] Map mới `Demo_moitruong_0212.fbx` đã chuẩn hóa tỉ lệ 1x + Git LFS.
+   [x] Hệ thống cửa hoàn chỉnh (`DoorController.cs`): cửa quay 90° (đổi bên bản
+       lề, tay nắm đi liền), cửa trượt đơn/đôi, cửa mật mã, thẻ từ, cửa điện.
+   [x] NavMeshSurface chuẩn 1x đã bake thông khung cửa (`EvoDnaAutoSetup.cs`).
+   [x] Đã nhận thêm model mới từ Des (`Dovat su dung_0312.fbx`, `matttt.glb`,
+       `quaivatgame.glb`, `Chemical_Splash.prefab`, 3 file SFX đèn pin & hóa chất).
 
-BƯỚC 2: Bộ điều khiển Nhân vật Góc nhìn thứ nhất (First-Person Controller) & Đèn Pin
-   - Di chuyển: `W/A/S/D`, Xoay góc nhìn theo chuột (`Mouse Look`).
-   - Chạy nhanh (`Shift`): Tăng tốc độ nhưng phát ra bán kính âm thanh lớn (`NoiseRadius`)
-     thu hút quái vật.
-   - Cúi người / Đi lén lút (`Ctrl`): Hạ chiều cao `CharacterController` và Camera xuống,
-     giảm bán kính âm thanh về gần 0 để đi qua quái Bò Trườn (Crawler).
-   - Nhảy (`Space`).
-   - Đèn pin (`Phím Q`): Bật/Tắt một `Spot Light` gắn theo góc nhìn Camera (có âm thanh
-     "tách" nhẹ khi bấm).
+2. Nhân vật, Đèn Pin & Tương tác (Dev 1)
+   [x] Di chuyển `WASD`, chạy `Shift`, cúi `Ctrl`/`C`, nhảy `Space`, phát tiếng động
+       chuẩn GDD (Cúi 2m / Đi bộ 6m / Chạy 14m / Tiếp đất 8m).
+   [x] Thanh thể lực (Stamina), giảm 20% tốc chạy khi HP <= 30, Head-bob nhẹ &
+       rung camera 0.3s khi trúng đòn (`FirstPersonController.cs`).
+   [x] Tia Raycast + SphereCastNonAlloc chống nhấp nháy + viền Highlight vàng/trắng
+       (`InteractionRaycast.cs`, `ItemHighlight.cs`, `ItemOutline.shader`).
+   [x] Đèn pin có năng lượng pin (tối đa 3 viên dự trữ), nhấp nháy hết pin + SFX,
+       nâng cấp chế độ UV phím `V` (`FlashlightController.cs`, `FlashlightBattery.cs`,
+       `UVUpgradePickup.cs`).
+   [x] Điểm ẩn nấp (`HidingSpot.cs`: tủ, gầm giường, gầm bàn, ống kính) phím `E`.
+   [x] Kéo/đẩy vật nặng (`DraggableProp.cs`: giữ Chuột Trái, giảm 50% tốc độ để
+       chắn cửa) + nhặt/cầm/đặt (`E`), cất túi (`T`), ném (`G` / Chuột Trái).
+   [ ] Tiếng kính vỡ trên sàn (bán kính 8m) cho các khu vực hành lang đặc biệt.
 
-BƯỚC 3: Hệ thống Tương tác (Raycast Interaction) & Túi đồ (Hotbar UI)
-   - Bắn 1 tia `Physics.Raycast` từ chính giữa Camera ra phía trước (tầm xa 2.5m - 3m).
-   - Khi tia chạm vào vật thể có gắn interface `IInteractable`:
-     + Hiện tên vật thể / gợi ý trên màn hình (VD: "Nhặt Dao mổ", "Nhặt Cầu chì",
-       "Nhập mật mã Keypad", "Trốn vào Tủ Locker").
-   - Thanh túi đồ (Inventory Bar) ở chính giữa cạnh dưới màn hình (4 - 6 ô):
-     + Hiển thị icon các món đồ đã nhặt (Thẻ từ, Cầu chì, Túi máu, Dao).
-     + Bấm số (1-5) hoặc click để sử dụng vật phẩm.
+3. Quái vật & Chiến đấu (Dev 2)
+   [x] AI Kẻ Bò Trườn (`MonsterAI.cs`): Patrol, Investigate (nghe tiếng động 12s),
+       mất dấu 8s, Chase, Attack, Stun 2s khi dính hóa chất, Dead nằm sát sàn +
+       phát sáng mạch DNA đỏ.
+   [x] Cửa chỉ mở khi người chơi bấm `E` (quái không tự mở cửa, có cờ tùy chọn
+       `canOpenUnlockedDoors` trong Inspector); quái lôi người chơi khỏi chỗ trốn
+       gây 30 HP nếu nhìn thấy lúc chui vào (`MonsterAI.cs`, `HidingSpot.cs`).
+   [x] Bình hóa chất ném vỡ gây sát thương + choáng 2s (`ChemicalBreak.cs`).
+   [x] Dao (34 dmg / 1.65m / 0.6s / 3 lần gãy) & Súng lục (25 dmg / 30m / 0.8s /
+       6 viên/băng / nạp 2s phím `R` / ngắm Chuột Phải / tiếng súng 30m); đánh lén
+       sau lưng x2 dmg; chỉ cầm 1 vũ khí + cuộn chuột đổi Dao <-> Súng.
+   [x] Hệ thống hồi máu 2 loại (`PlayerHealth.cs`): Băng gạc (+25 HP, 1.5s, tối đa 3)
+       & Bộ sơ cứu (+50 HP, 3s, tối đa 3), phím `H` hồi máu thông minh, hủy không
+       mất vật phẩm khi trúng đòn, miễn nhiễm 0.8s sau khi trúng đòn.
+   [~] Quái Bóng Ma Sinh Học (`Infiltrator_Floor2`): đã có khung ẩn/hiện theo UV
+       trong `MonsterAI.cs`; cần lắp model/shader bán trong suốt & bố trí Tầng 2.
+   [ ] Trùm cuối Mẫu Vật Số 0 (`Subject Zero`) 2 Phase + bẫy điện/khí gas Tầng hầm.
 
-BƯỚC 4: Cơ chế Ẩn Nấp (Hiding System) & Kéo đẩy vật thể
-   - Điểm ẩn nấp: Gắn script `HidingSpot` vào các tủ `M_Locker` và gầm bàn trong Tầng 1.
-   - Khi click vào điểm ẩn nấp:
-     + Chuyển vị trí Camera mượt mà (Lerp) vào bên trong tủ (nhìn hé qua khe cửa tủ)
-       hoặc xuống gầm bàn.
-     + Đặt trạng thái `Player.IsHiding = true`. Nếu quái chưa nhìn thấy người chơi chui
-       vào thì quái sẽ mất dấu và bỏ đi.
+4. Hành trang, Giải đố, Nhiệm vụ & DNA (Dev 3)
+   [x] Túi đồ 9 ô luôn hiển thị dưới màn hình (`1-9` chọn nhanh, `Tab` xem mở rộng)
+       + Hệ thống đọc & lưu Tài liệu/Hồ sơ riêng (`DocumentItem.cs`, tab "Tài liệu").
+   [x] Minigame nối mạch cầu chì 5x5 (`CircuitPuzzleUI.cs`), hệ thống nhiệm vụ mở
+       khóa theo khám phá & tự ẩn khi hoàn thành (`QuestManager.cs`), CĐ1 mã `97805`
+       kèm báo động 15m + khóa 10s khi nhập sai 3 lần (`DoorController.cs`).
+   [x] Hấp thụ & Sao chép DNA (`DNAAbilitySystem.cs`): xác quái phát sáng đỏ, giữ
+       Chuột Trái 2s (<= 1.85m), hỏi xác nhận ghi đè, phím `X` dùng Dash (lao 4m
+       trong 0.3s bất tử + tăng tốc 1.5x trong 3s, hồi 15s, ồn 8m) / Tàng hình (4s,
+       hồi 20s, hủy khi đánh/tương tác) + sự kiện ký sinh lần đầu (SB5 + CP3).
+   [ ] Hoàn thiện các câu đố còn lại: CĐ2 (máy phát điện Tầng hầm: 2 cầu chì + băng
+       dính + cần gạt -> bật đèn & Thang máy), CĐ4 (Camera an ninh & Thẻ từ Phòng
+       lưu trữ), CĐ5 (3 hồ sơ -> mã `070300`), CĐ6 (gỡ phong tỏa Server), CĐ7
+       (3 tủ Server Vàng -> Xanh -> Đỏ).
+   [ ] Hệ thống Thang máy (`ElevatorController.cs`) chuyển 3 tầng (Tầng hầm - 1 - 2).
 
-BƯỚC 5: AI Quái Vật (`Parasite L Starkie`) bằng NavMesh & State Machine
-   - Bake `NavMeshSurface` cho toàn bộ mặt sàn Tầng 1.
-   - Lập trình AI Quái vật với 5 trạng thái khớp với 5 file FBX Animation sẵn có:
-     1. `Patrol` (Dùng anim `Mutant Walking`): Đi tuần qua các điểm Waypoint ở hành lang.
-     2. `Investigate` (Dùng anim `Mutant Walking` nhanh): Khi người chơi chạy (`Shift`)
-        hoặc làm rơi đồ trong tầm nghe -> Quái di chuyển tới vị trí phát ra tiếng động.
-     3. `Chase` (Dùng anim `Mutant Run`): Khi nhìn thấy người chơi hoặc nghe tiếng động
-        ở cự ly gần -> Rượt đuổi tốc độ cao.
-     4. `Attack` (Dùng anim `Mutant Swiping` / `Jump Attack`): Khi áp sát người chơi ->
-        Ra đòn trừ HP (kèm hiệu ứng đỏ màn hình & rung Camera).
-     5. `Dead` (Dùng anim `Mutant Dying`): Khi HP quái về 0 -> Ngã xuống và phát sáng
-        hạt DNA chờ người chơi tới hấp thụ.
-
-BƯỚC 6: Chiến đấu (Dao 3 lần đâm / Súng / Hồi máu) & Sao Chép Năng Lực (Ability Copy)
-   - Vũ khí cận chiến (`Phím E`): Rút dao, `Chuột trái` để đâm. Có biến `durability = 3`,
-     mỗi lần đâm trúng giảm 1, về 0 dao gãy và biến mất khỏi túi đồ.
-   - Hồi máu (Phím tắt nhanh): Kiểm tra đủ 3 điều kiện (`HP < MaxHP` + `Không bị quái đánh`
-     + `Có túi máu trong Inventory`) -> Hồi máu.
-   - Sao chép năng lực (Ability Copy):
-     + Sau khi hạ quái, lại gần xác quái bấm tương tác để "Hấp thụ DNA".
-     + Lưu 1 năng lực duy nhất vào slot `CurrentAbility` (Ghi đè nếu hấp thụ năng lực mới).
-     + Demo ngay năng lực 1: **Dash (Lướt nhanh)** hoặc **Tàng hình 3-5 giây** để vượt
-       qua bầy quái ở hành lang chính tiến vào Thang máy.
-
-
-================================================================================
-III. KẾ HOẠCH CHI TIẾT DỰ ÁN THEO TỪNG GIAI ĐOẠN (PROJECT ROADMAP)
-================================================================================
-
---------------------------------------------------------------------------------
-GIAI ĐOẠN 1: NỀN TẢNG CỐT LÕI - CORE MECHANICS (Tuần 1 - 2)
---------------------------------------------------------------------------------
-Mục tiêu: Đi lại mượt mà trong Tầng 1, tương tác được với cửa, đèn pin và tủ đồ.
-[ ] 1.1. Setup Scene Tầng 1, Colliders sàn/tường, Ánh sáng kinh dị & Đèn nhấp nháy.
-[ ] 1.2. Code `FirstPersonController.cs` (W/A/S/D, Shift chạy, Ctrl cúi, Space nhảy,
-         Camera Look, phát sự kiện âm thanh bước chân).
-[ ] 1.3. Code `FlashlightController.cs` (Phím Q bật/tắt đèn pin, quản lý thời lượng pin,
-         chế độ chiếu đèn UV phát hiện quái tàng hình).
-[ ] 1.4. Code `InteractionSystem.cs` (Raycast từ Camera) + `PhysicsGrabber.cs` (Giữ chuột
-         trái để kéo/đẩy vật thể vật lý).
-[ ] 1.5. Code `InventoryManager.cs` & UI thanh túi đồ ở giữa dưới màn hình.
-[ ] 1.6. Code `HidingSpot.cs` (Chui vào tủ `M_Locker` / gầm bàn, khóa di chuyển, xoay góc
-         nhìn giới hạn bên trong chỗ trốn).
-
---------------------------------------------------------------------------------
-GIAI ĐOẠN 2: CHIẾN ĐẤU, QUÁI VẬT & SAO CHÉP DNA - COMBAT & AI (Tuần 3 - 4)
---------------------------------------------------------------------------------
-Mục tiêu: Có quái đi tuần, biết nghe tiếng động, đánh nhau, chết và sao chép kỹ năng.
-[ ] 2.1. Code `PlayerHealth.cs` & Hệ thống Trị thương (Kiểm tra điều kiện mất máu +
-         không bị tấn công + tốn bình máu) & Hệ thống Checkpoint / Mất đồ khi chết.
-[ ] 2.2. Code `WeaponController.cs`:
-         - Dao (`Phím E`): Đâm cận chiến, giới hạn 3 lần đâm là gãy.
-         - Súng (`Phím F`): Bắn Raycast (`Chuột trái`), Nạp đạn (`Chuột phải`), giới hạn đạn.
-[ ] 2.3. Thiết lập `Animator Controller` cho `Parasite L Starkie` (Nối 5 animation:
-         Idle/Walk -> Run -> Swipe/Jump Attack -> Dying).
-[ ] 2.4. Code `MonsterAI.cs` (NavMeshAgent + Thính giác nhạy bén cho Crawler Tầng 1 +
-         Tàng hình trong bóng tối cho Infiltrator Tầng 2).
-[ ] 2.5. Code `DNAAbilitySystem.cs` (Hấp thụ DNA từ quái đã hạ gục, chỉ giữ 1 kỹ năng
-         tại 1 thời điểm, tự động ghi đè kỹ năng cũ):
-         - Kỹ năng Crawler: `Dash` (Tăng vọt tốc độ di chuyển ngắn hạn) hoặc `Decoy Sound`
-           (Giả tiếng động đánh lạc hướng).
-         - Kỹ năng Infiltrator: `Invisibility` (Tàng hình 3-5 giây trước mắt quái).
-
---------------------------------------------------------------------------------
-GIAI ĐOẠN 3: THIẾT KẾ MÀN CHƠI & GIẢI ĐỐ 3 TẦNG - LEVEL & PUZZLES (Tuần 5 - 6)
---------------------------------------------------------------------------------
-Mục tiêu: Nối liền mạch luồng chơi (Game Flow) từ lúc tỉnh dậy đến khi phá đảo.
-[ ] 3.1. Khu vực 1 - TẦNG 1 (Sảnh Chính & Lab Sơ Cấp):
-         - Intro tỉnh dậy từ Buồng nuôi cấy vỡ kính -> Nhặt Đèn pin (1 cục pin) & Dao.
-         - Câu đố 1: Mở khóa cửa phòng Lab sơ cấp bằng `keyPad` / Thẻ từ để ra Sảnh chính.
-         - Khám phá Phòng Y tế & Kho nguyên liệu: Nhặt máu, đạn, Cầu chì & Dây điện.
-         - Mở đường xuống Tầng Hầm (Thang máy lúc này chưa có điện để lên Tầng 2).
-[ ] 3.2. Khu vực 2 - TẦNG HẦM (Trạm Năng Lượng & Khu Mẫu Vật):
-         - Thiết kế môi trường tối, lồng kính vỡ, quái rình rập.
-         - Điểm Checkpoint trước nhiệm vụ sửa máy phát điện.
-         - Nhiệm vụ Lò phản ứng / Máy phát điện: Lắp Cầu chì + Nối dây điện -> Cấp điện
-           toàn trụ sở (Đèn hành lang và Thang máy sáng lên).
-[ ] 3.3. Khu vực 3 - TẦNG 2 (Khu Hành Chính & Server - Đi bằng Thang máy):
-         - Hệ thống Thang máy hoạt động sau khi Tầng Hầm có điện.
-         - Quái Bóng Ma Sinh Học (`Infiltrator`) tàng hình -> Dùng đèn UV để soi.
-         - Phòng Server: Khôi phục dữ liệu & Cấp quyền truy cập cho Thẻ từ.
-         - Phòng Lưu trữ hồ sơ: Mở bằng Thẻ từ -> Đọc tài liệu hồ sơ mẫu vật.
-         - Phòng Giám đốc: Giải câu đố mật mã phức tạp -> Mở khóa sự thật cốt truyện
-           (NVC chính là thực thể cộng sinh với Tiến sĩ A từ 10 năm trước) & Nhận Thẻ từ
-           Lối Thoát Hiểm Tối Cao.
-
---------------------------------------------------------------------------------
-GIAI ĐOẠN 4: ĐẤU TRÙM (SUBJECT ZERO) & HOÀN THIỆN - BOSS & POLISH (Tuần 7 - 8)
---------------------------------------------------------------------------------
-Mục tiêu: Hoàn thiện trận Boss cuối, âm thanh kinh dị, UI/UX và đóng gói bản Build.
-[ ] 4.1. Thiết kế khu vực Hành lang thoát hiểm Tầng Hầm & Boss `Subject Zero` (Mẫu Vật Số 0):
-         - Phase 1 (Lén lút & Bẫy môi trường): Dụ Boss lao vào khu vực rò rỉ điện / bình
-           khí gas để làm Boss choáng và lộ điểm yếu.
-         - Phase 2 (Tận dụng Năng lực Sao chép): Dùng `Dash` hoặc `Tàng hình` đã sao chép
-           để né đòn tất sát và xả súng / đâm dao vào điểm yếu của Boss.
-[ ] 4.2. Mở cửa thoát hiểm chính -> Cutscene kết thúc game (Victory) & Màn hình Game Over.
-[ ] 4.3. Âm thanh (Audio Design): Tiếng thở gấp khi mất máu, tiếng tim đập khi quái ở gần,
-         tiếng đèn huỳnh quang rè rè, tiếng bước chân quái vật 3D Spatial Audio.
-[ ] 4.4. Tối ưu hóa (Occlusion Culling, Lightmap Baking) và Build bản `.exe` hoàn chỉnh.
+5. UI, Hệ thống Lưu Game & Âm thanh (Dev 4)
+   [x] HUD chuẩn GDD trong `GameHUDManager.cs`: Thanh máu & Stamina góc dưới trái,
+       Thanh hành trang 9 ô ở giữa dưới (`1-9`), Ô năng lực DNA (`X`) + Vũ khí +
+       Pin đèn pin góc dưới phải, Mắt phát hiện & Thanh tiến trình ở giữa màn hình,
+       Mục tiêu góc trên trái, Túi/Tài liệu & Hướng dẫn (`F1`) góc trên phải.
+   [x] Luồng Menu cơ bản (`GameFlowManager.cs`): Main Menu -> Gameplay -> Pause
+       (`Esc`, `Time.timeScale = 0`) -> Settings (Volume, Mouse Sensitivity, Invert Y,
+       Quality, V-Sync lưu `PlayerPrefs`) -> Game Over (Tải Checkpoint / Về Menu).
+   [ ] Màn hình Splash/Cảnh báo khởi động, Chọn 3 khe lưu, Loading, Victory & Credits.
+   [ ] Hệ thống Save/Load JSON (`SaveSystem.cs`): 3 khe lưu, tự động lưu CP1-CP7,
+       Safe Room SR1 (Phòng Y tế Tầng 1) & SR2 (Phòng An ninh Tầng 2), khôi phục
+       đồng bộ vị trí, HP, túi đồ, trạng thái cửa/câu đố/quái khi hồi sinh.
+   [ ] Hệ thống Âm thanh hoàn chỉnh: Dark Ambient, nhạc rượt đuổi, nhịp tim & thở
+       gấp khi HP <= 30, tiếng bước chân theo mặt sàn, tiếng đặc trưng 3 loại quái.
 
 
 ================================================================================
-IV. PHÂN CHIA CẤU TRÚC THƯ MỤC CODE ĐỀ XUẤT TRONG UNITY
+III. QUY ƯỚC ĐÃ CHỐT TRÊN NHÁNH `main` (ĐỒNG BỘ SPRINT 1)
 ================================================================================
-Để nhóm làm việc chung không bị xung đột file, nên tạo thư mục `Assets/evo-dna/Scripts`
-chia theo đúng các module sau:
+1. Sơ đồ phím bấm (Đã đồng bộ 100% theo Bảng 3.1 GDD):
+   - `WASD` Di chuyển | `Shift` Chạy nhanh | `Ctrl`/`C` Cúi | `Space` Nhảy
+   - `E` Tương tác / Mở cửa / Nhặt đồ / Đọc tài liệu / Ẩn nấp
+   - `Giữ Chuột Trái` Kéo vật nặng chắn cửa / Giữ 2s trên xác quái để Hấp thụ DNA
+   - `F` Rút/Cất Súng | `Cuộn chuột` Đổi Dao <-> Súng | `Chuột Phải` Ngắm | `R` Nạp đạn
+   - `Q` Đèn pin | `V` Chế độ UV | `X` Năng lực DNA | `H` Hồi máu thông minh
+   - `G` Ném đồ / hóa chất | `T` Cất vật đang cầm | `1-9` Hành trang | `Tab` Túi & Tài liệu
+   - `F1` Bảng hướng dẫn | `Esc` Đóng Popup / Mở Pause Menu
 
-Assets/evo-dna/Scripts/
- ├── Player/
- │    ├── FirstPersonController.cs   (Di chuyển, Chạy, Cúi, Nhảy, Tạo tiếng động)
- │    ├── PlayerHealth.cs            (Máu, Hồi máu có điều kiện, Chết & Respawn)
- │    ├── FlashlightController.cs    (Phím Q bật/tắt đèn thường & đèn UV)
- │    └── DNAAbilitySystem.cs        (Hấp thụ DNA, Lưu 1 kỹ năng, Kích hoạt Dash/Tàng hình)
- ├── Interaction/
- │    ├── IInteractable.cs           (Interface chung cho mọi vật thể tương tác)
- │    ├── InteractionRaycast.cs      (Bắn tia từ giữa màn hình, hiện UI gợi ý)
- │    ├── PhysicsGrabber.cs          (Chuột trái kéo/đẩy đồ vật)
- │    └── HidingSpot.cs              (Trốn vào tủ Locker / gầm giường)
- ├── Combat/
- │    ├── WeaponManager.cs           (Đổi vũ khí: Phím E rút Dao, Phím F rút Súng)
- │    ├── KnifeWeapon.cs             (Đâm cận chiến, độ bền 3 lần là gãy)
- │    └── GunWeapon.cs               (Bắn chuột trái, nạp đạn chuột phải)
- ├── AI/
- │    ├── MonsterAI.cs               (State Machine: Patrol, Investigate, Chase, Attack, Dead)
- │    ├── MonsterHearingAndSight.cs  (Cảm biến nghe tiếng động & tầm nhìn)
- │    └── BossSubjectZeroAI.cs       (Logic Boss 2 Phase: Bẫy môi trường & Điểm yếu)
- ├── Systems/
- │    ├── InventoryManager.cs        (Túi đồ giữa dưới màn hình, mất đồ chưa save khi chết)
- │    ├──SaveCheckpointSystem.cs     (Lưu trạng thái tại Safe Room / Trạm máy phát điện)
- │    └── PowerAndElevatorSystem.cs  (Quản lý trạng thái Nguồn điện Tầng hầm & Thang máy)
- └── Puzzles/
-      ├── KeypadPuzzle.cs            (Nhập mật mã mở cửa Phòng Lab / Phòng Giám đốc)
-      ├── KeycardDoor.cs             (Kiểm tra quyền Thẻ từ để mở cửa)
-      └── GeneratorRepairPuzzle.cs   (Lắp cầu chì & dây điện ở Tầng hầm)
+2. Mật mã cửa Phòng khởi đầu (CĐ1):
+   - Giữ nguyên `97805` khớp với bảng trắng 3D trên map và Sổ ghi chép Blackwood.
+
+3. Vật phẩm hồi phục (Bảng 9.2 GDD):
+   - Đã hoàn thiện 2 loại: Băng gạc (+25 HP, 1.5s, tối đa 3) và Bộ sơ cứu (+50 HP,
+     3s, tối đa 3), bấm `H` tự chọn thông minh và hủy không mất đồ nếu bị đánh.
+
+
+================================================================================
+IV. LỘ TRÌNH TIẾP THEO THEO 4 SPRINT
 ================================================================================
 
+--------------------------------------------------------------------------------
+SPRINT 1 (ĐÃ HOÀN THÀNH): CHUẨN HÓA CORE & CHỐT VÒNG CHƠI TẦNG 1
+--------------------------------------------------------------------------------
+Mục tiêu: Chơi mượt từ đầu đến hết Tầng 1 theo đúng GDD, có Menu + Pause + Game Over.
+[x] 1.1. [Dev 1] Đồng bộ lại phím điều khiển theo chuẩn GDD (giữ mã 97805); thêm
+         Stamina, giảm 20% tốc chạy khi máu thấp, Head-bob & Camera Shake 0.3s;
+         thêm kéo/đẩy vật nặng chặn cửa (giữ chuột trái).
+[x] 1.2. [Dev 3] Xây dựng `DocumentItem.cs` & `DocumentViewerUI` (đọc sổ tay,
+         nhật ký bảo vệ, hồ sơ và lưu vào tab "Tài liệu" trong Hành trang).
+[x] 1.3. [Dev 3] Nâng cấp `DNAAbilitySystem.cs` chuẩn GDD: xác quái phát sáng đỏ,
+         giữ chuột trái 2s để hấp thụ, hỏi xác nhận ghi đè, phím `X` dùng Dash
+         (15s) / Tàng hình (20s) + sự kiện ký sinh lần đầu (SB5 + CP3).
+[x] 1.4. [Dev 4] Làm luồng Menu cơ bản: Main Menu -> Play -> Pause (`Esc`) ->
+         Settings -> Game Over (HP = 0, nút Tải Checkpoint / Về Menu) + Thanh máu
+         & Stamina góc dưới trái + Hotbar 9 ô + Mắt phát hiện + Ô năng lực [X].
+[x] 1.5. [Dev 2] Cân chỉnh sát thương Dao (34) / Súng (25) / đánh lén x2, thêm
+         Băng gạc (+25 HP) & Bộ sơ cứu (+50 HP), thêm cơ chế quái lôi ra khỏi chỗ
+         trốn nếu thấy lúc chui vào & tự mở cửa thường.
+
+--------------------------------------------------------------------------------
+SPRINT 2: HỆ THỐNG SAVE/LOAD + KẾT NỐI TẦNG 1 -> TẦNG HẦM (CĐ2 & THANG MÁY)
+--------------------------------------------------------------------------------
+Mục tiêu: Xuống Tầng hầm sửa máy phát điện, bật điện trụ sở và đi Thang máy lên Tầng 2.
+[ ] 2.1. [Dev 4] Xây dựng `SaveManager.cs` (lưu JSON cho 3 khe lưu): Checkpoint
+         tự động (CP1-CP4) & Trạm lưu thủ công Safe Room SR1 (Phòng Y tế Tầng 1).
+         Đảm bảo khi chết khôi phục đồng bộ túi đồ, cửa, câu đố và trạng thái quái.
+[ ] 2.2. [Dev 3] Làm CĐ2 - Máy phát điện Tầng hầm (`GeneratorController.cs`):
+         lắp 2 Cầu chì + quấn Băng dính cách điện vào dây đứt + gạt cần (3s) ->
+         bật đèn hành lang Tầng hầm + cấp điện cho Thang máy.
+[ ] 2.3. [Dev 3] Làm `ElevatorController.cs` kết nối Tầng hầm <-> Tầng 1 <-> Tầng 2
+         (chỉ chạy khi có điện, đóng cửa 8s + màn hình Loading/chuyển tầng).
+[ ] 2.4. [Dev 1/2] Bake lại NavMesh cho toàn bộ cầu thang & khu vực Tầng hầm;
+         kiểm thử quái tuần tra mượt ở cả Tầng 1 và Tầng hầm.
+
+--------------------------------------------------------------------------------
+SPRINT 3: TOÀN BỘ KHU VỰC TẦNG 2 (BÓNG MA UV + CAMERA + CĐ4, CĐ5, CĐ6, CĐ7)
+--------------------------------------------------------------------------------
+Mục tiêu: Hoàn thiện toàn bộ mạch thâm nhập Tầng 2 đến khi kích hoạt Thẻ từ cao cấp.
+[ ] 3.1. [Dev 2] Hoàn thiện quái `Infiltrator` (Bóng Ma Sinh Học): gắn model mới
+         từ Des, shader bán trong suốt trong bóng tối, lộ rõ khi soi đèn UV (`V`),
+         di chuyển êm, đòn cào để lại vệt cào 1s, hấp thụ DNA cho Tàng hình (4s).
+[ ] 3.2. [Dev 3] Làm CĐ4 (Phòng An ninh - `SR2`): hệ thống Camera giám sát dùng
+         `RenderTexture` xem vị trí 3 quái Tầng 2 + tủ lấy Thẻ từ Phòng Lưu trữ.
+[ ] 3.3. [Dev 3] Làm CĐ5 (Phòng Lưu trữ hồ sơ): 3 hồ sơ mẫu vật (`E-07`, `E-03`,
+         `E-00`) -> ghép mật mã `070300` mở cửa Phòng Giám đốc (sai kêu bíp 12m).
+[ ] 3.4. [Dev 3] Làm CĐ6 (Phòng Giám đốc - `SB8`): tài liệu hé lộ sự thật Tiến sĩ
+         Blackwood + Thẻ từ cao cấp (Chưa kích hoạt) + nút gỡ phong tỏa Phòng Server.
+[ ] 3.5. [Dev 3] Làm CĐ7 (Phòng Server - `CP6`): bật 3 tủ server theo thứ tự
+         Vàng (Lưu trữ) -> Xanh (Mạng) -> Đỏ (Xác thực) (sai hú còi 20m) + kích
+         hoạt Thẻ từ cao cấp (5s).
+
+--------------------------------------------------------------------------------
+SPRINT 4: TRẬN TRÙM CUỐI (SUBJECT ZERO), ÂM THANH, CÀI ĐẶT & BUILD WINDOWS
+--------------------------------------------------------------------------------
+Mục tiêu: Hoàn chỉnh game chơi liền mạch từ Mở đầu đến Credits và đóng gói `.exe`.
+[ ] 4.1. [Dev 2] Xây dựng Boss `SubjectZeroAI.cs` tại Tầng hầm (`CP7`, `SB9`):
+         - Phase 1: Giáp dày, cần dụ qua bẫy rò rỉ điện / van khí gas (gạt cầu dao
+           hoặc bắn van) để làm choáng & lộ lõi ký sinh đỏ sau lưng.
+         - Phase 2 (< 50% HP): Húc phá vật chắn (`Charge`), phun dịch ăn mòn
+           (`Acid Spit`), đòn kết liễu có cảnh báo 1.5s; dùng Dash/Tàng hình vòng
+           ra sau bắn lõi hoặc xả áp suất để kết liễu.
+[ ] 4.2. [Dev 3/4] Cửa thoát hiểm chính (dùng Thẻ từ cao cấp) -> Cutscene kết thúc
+         (`SB10`) -> Màn hình Credits (thống kê thời gian chơi) -> Main Menu.
+[ ] 4.3. [Dev 4] Hoàn thiện Audio 3D (nhạc Dark Ambient, nhạc rượt đuổi, nhịp tim,
+         tiếng bước chân theo loại sàn, tiếng đặc trưng 3 quái) + Màn hình Settings
+         đầy đủ (Resolution, Brightness, Quality, Volume, Mouse Sensitivity).
+[ ] 4.4. [Cả nhóm] Tối ưu hiệu năng >= 60 FPS (Occlusion Culling, Lightmap), chạy
+         Test Case (chết giữa câu đố, chết ở Boss, tải 3 khe lưu) và Build `.exe`.
+
+
+================================================================================
+V. VIỆC CỤ THỂ NÊN LÀM TIẾP THEO (SAU KHI TEST XONG SPRINT 1)
+================================================================================
+1. Kiểm thử toàn bộ Sprint 1 trong Unity (Ctrl+R -> chạy Menu tạo Tài liệu & Băng
+   Gạc nếu cần -> Ctrl+S -> Play):
+   - Test Main Menu, Pause (`Esc`), Settings, Game Over (Tải Checkpoint).
+   - Test bộ phím GDD (`E`, `F`, `R`, `Q`, `V`, `H`, `X`, `G`, `1-9`, `Tab`, `F1`).
+   - Test Cửa mật mã `97805` (và nhập sai 3 lần), Đọc Tài liệu, Kéo vật nặng,
+     Hồi máu thông minh (`H`), Chiến đấu Dao/Súng & Hấp thụ DNA giữ Chuột Trái 2s.
+2. Sau khi test ổn định, chuyển sang **Sprint 2**:
+   - Xây dựng `SaveManager.cs` (Save/Load JSON 3 khe lưu + Safe Room SR1).
+   - Xây dựng CĐ2 `GeneratorController.cs` (Máy phát điện Tầng hầm) và
+     `ElevatorController.cs` (Thang máy 3 tầng).
+================================================================================
