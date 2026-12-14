@@ -78,6 +78,7 @@ namespace EvoDNA.Player
 
         // State locks
         private bool isMovementLocked;
+        private bool isElevatorLocked;
         private bool isHidden;
         private bool isDraggingHeavyProp;
         private bool isHealingLock;
@@ -152,7 +153,7 @@ namespace EvoDNA.Player
                 return;
             }
 
-            if (isMovementLocked || isAbsorbingLock)
+            if (isMovementLocked || isAbsorbingLock || isElevatorLocked)
             {
                 HandleLook();
                 UpdateCameraEffects(false, 1f);
@@ -485,6 +486,39 @@ namespace EvoDNA.Player
 
             SetHiddenState(false, false);
             ResetStaminaFull();
+        }
+
+        // Khóa hoặc mở khóa di chuyển trong thang máy.
+        public void SetElevatorLock(bool locked)
+        {
+            isElevatorLocked = locked;
+
+            if (locked)
+            {
+                velocity = Vector3.zero;
+                IsSprinting = false;
+                isDashBursting = false;
+                dashBurstRemaining = 0f;
+            }
+        }
+
+        // Dịch chuyển người chơi đến cabin của tầng đích.
+        public void TeleportToElevator(Transform arrivalPoint)
+        {
+            if (arrivalPoint == null || controller == null) return;
+
+            bool wasEnabled = controller.enabled;
+            controller.enabled = false;
+
+            // Tính độ cao bù dựa trên Character Controller.
+            float heightOffset = Mathf.Max(0f, controller.height * 0.5f - controller.center.y) * transform.lossyScale.y;
+            Vector3 targetPosition = arrivalPoint.position + Vector3.up * (heightOffset + 0.05f);
+
+            transform.SetPositionAndRotation(targetPosition, arrivalPoint.rotation);
+
+            velocity = Vector3.zero;
+            wasGroundedLastFrame = true;
+            controller.enabled = wasEnabled;
         }
 
         public void SetHiddenState(bool hidden, bool lockMovement)

@@ -1,0 +1,105 @@
+using System.Collections;
+using UnityEngine;
+using EvoDNA.Player;
+
+namespace EvoDNA.Interaction
+{
+    public class ElevatorManager : MonoBehaviour
+    {
+        public enum Floor
+        {
+            B1,
+            F1,
+            F2
+        }
+
+        [Header("Elevator Controllers")]
+        [SerializeField] private ElevatorController elevatorB1;
+        [SerializeField] private ElevatorController elevatorF1;
+        [SerializeField] private ElevatorController elevatorF2;
+
+        [Header("Arrival Points")]
+        [SerializeField] private Transform arrivalB1;
+        [SerializeField] private Transform arrivalF1;
+        [SerializeField] private Transform arrivalF2;
+
+        [Header("Travel Settings")]
+        [SerializeField] private float travelDuration = 8f;
+
+        private bool isTravelling;
+
+        public bool IsTravelling => isTravelling;
+
+        // Lấy bộ điều khiển cửa của từng tầng.
+        public ElevatorController GetElevator(Floor floor)
+        {
+            switch (floor)
+            {
+                case Floor.B1: return elevatorB1;
+                case Floor.F1: return elevatorF1;
+                case Floor.F2: return elevatorF2;
+                default: return null;
+            }
+        }
+
+        // Lấy vị trí đến của từng tầng.
+        private Transform GetArrivalPoint(Floor floor)
+        {
+            switch (floor)
+            {
+                case Floor.B1: return arrivalB1;
+                case Floor.F1: return arrivalF1;
+                case Floor.F2: return arrivalF2;
+                default: return null;
+            }
+        }
+
+        // Yêu cầu di chuyển đến tầng khác.
+        public void TravelToFloor(Floor sourceFloor, Floor targetFloor, GameObject interactor)
+        {
+            if (isTravelling || sourceFloor == targetFloor || interactor == null) return;
+
+            ElevatorController source = GetElevator(sourceFloor);
+            ElevatorController target = GetElevator(targetFloor);
+            Transform arrivalPoint = GetArrivalPoint(targetFloor);
+            FirstPersonController player = interactor.GetComponent<FirstPersonController>();
+
+            if (source == null || target == null || arrivalPoint == null || player == null) return;
+            if (!source.HasPower || !target.HasPower) return;
+            if (source.IsMoving || target.IsMoving) return;
+
+            StartCoroutine(TravelRoutine(source, target, arrivalPoint, player, targetFloor));
+        }
+
+        // Quá trình di chuyển giữa các tầng.
+        private IEnumerator TravelRoutine(ElevatorController source, ElevatorController target, Transform arrivalPoint, FirstPersonController player, Floor targetFloor)
+        {
+            isTravelling = true;
+            player.SetElevatorLock(true);
+
+            // Đóng cửa tầng xuất phát.
+            source.CloseDoors();
+            yield return new WaitUntil(() => !source.IsMoving);
+
+            // Đảm bảo cửa tầng đích đã đóng.
+            target.CloseDoors();
+            yield return new WaitUntil(() => !target.IsMoving);
+
+            // Mô phỏng thời gian thang máy di chuyển.
+            Debug.Log("[Elevator] Đang di chuyển đến tầng " + targetFloor);
+            yield return new WaitForSeconds(travelDuration);
+
+            // Dịch chuyển người chơi đến tầng đích.
+            player.TeleportToElevator(arrivalPoint);
+
+            // Mở cửa tầng đích.
+            target.OpenDoors();
+            yield return new WaitUntil(() => !target.IsMoving);
+
+            player.SetElevatorLock(false);
+            isTravelling = false;
+
+            Debug.Log("[Elevator] Đã đến tầng " + targetFloor);
+        }
+    }
+}
