@@ -273,7 +273,7 @@ namespace EvoDNA.Audio
                 }
             }
 
-            currentTargetBgmVolume = desiredVol;
+            currentTargetBgmVolume = desiredVol * GameFlowManager.CurrentMusicVolume;
 
             AudioSource activeSrc = usingChannelA ? bgmSourceA : bgmSourceB;
             AudioSource fadingSrc = usingChannelA ? bgmSourceB : bgmSourceA;
@@ -301,6 +301,7 @@ namespace EvoDNA.Audio
         private void UpdateSurvivalLoops(float dt)
         {
             bool playing = !GameFlowManager.IsGameplayBlocked;
+            float sfxMul = GameFlowManager.CurrentSfxVolume;
 
             // 1. Nhịp tim đập dồn khi máu <= 30%
             bool wantHeartbeat = playing && cachedHpRatio > 0f && cachedHpRatio <= 0.30f && library.heartbeatLoop != null;
@@ -312,7 +313,7 @@ namespace EvoDNA.Audio
                     if (!heartbeatSource.isPlaying) heartbeatSource.Play();
                     float severity = 1f - Mathf.Clamp01(cachedHpRatio / 0.30f);
                     heartbeatSource.pitch = Mathf.Lerp(0.95f, 1.24f, severity);
-                    heartbeatSource.volume = Mathf.MoveTowards(heartbeatSource.volume, Mathf.Lerp(0.28f, 0.58f, severity), dt * 0.8f);
+                    heartbeatSource.volume = Mathf.MoveTowards(heartbeatSource.volume, Mathf.Lerp(0.28f, 0.58f, severity) * sfxMul, dt * 0.8f);
                 }
                 else if (heartbeatSource.isPlaying)
                 {
@@ -329,7 +330,7 @@ namespace EvoDNA.Audio
                 {
                     if (pantingSource.clip != library.panting) pantingSource.clip = library.panting;
                     if (!pantingSource.isPlaying) pantingSource.Play();
-                    pantingSource.volume = Mathf.MoveTowards(pantingSource.volume, 0.34f, dt * 0.9f);
+                    pantingSource.volume = Mathf.MoveTowards(pantingSource.volume, 0.34f * sfxMul, dt * 0.9f);
                 }
                 else if (pantingSource.isPlaying)
                 {
@@ -425,7 +426,7 @@ namespace EvoDNA.Audio
         {
             if (clip == null || sfx2DSource == null) return;
             sfx2DSource.pitch = (Mathf.Approximately(pitchMin, pitchMax)) ? pitchMin : Random.Range(pitchMin, pitchMax);
-            sfx2DSource.PlayOneShot(clip, Mathf.Clamp01(volume));
+            sfx2DSource.PlayOneShot(clip, Mathf.Clamp01(volume * GameFlowManager.CurrentSfxVolume));
         }
 
         public void Play3D(AudioClip clip, Vector3 position, float volume = 0.85f, float minDist = 1.5f, float maxDist = 24f, float pitchMin = 0.95f, float pitchMax = 1.05f)
@@ -456,7 +457,7 @@ namespace EvoDNA.Audio
             chosen.minDistance = minDist;
             chosen.maxDistance = maxDist;
             chosen.pitch = Mathf.Approximately(pitchMin, pitchMax) ? pitchMin : Random.Range(pitchMin, pitchMax);
-            chosen.volume = Mathf.Clamp01(volume);
+            chosen.volume = Mathf.Clamp01(volume * GameFlowManager.CurrentSfxVolume);
             chosen.clip = clip;
             chosen.Play();
         }
@@ -536,7 +537,7 @@ namespace EvoDNA.Audio
             if (active && !GameFlowManager.IsGameplayBlocked)
             {
                 if (uvHumSource.clip != library.flashlightUvHum) uvHumSource.clip = library.flashlightUvHum;
-                uvHumSource.volume = 0.14f;
+                uvHumSource.volume = 0.14f * GameFlowManager.CurrentSfxVolume;
                 if (!uvHumSource.isPlaying) uvHumSource.Play();
             }
             else if (uvHumSource.isPlaying)
@@ -552,7 +553,7 @@ namespace EvoDNA.Audio
             if (active)
             {
                 if (dnaChargeSource.clip != library.dnaAbsorbCharge) dnaChargeSource.clip = library.dnaAbsorbCharge;
-                dnaChargeSource.volume = 0.58f;
+                dnaChargeSource.volume = 0.58f * GameFlowManager.CurrentSfxVolume;
                 if (!dnaChargeSource.isPlaying) dnaChargeSource.Play();
             }
             else if (dnaChargeSource.isPlaying)
@@ -610,7 +611,7 @@ namespace EvoDNA.Audio
             if (alarm3DSource == null || library == null || library.keypadAlarmLoop == null) return;
             alarm3DSource.transform.position = pos;
             alarm3DSource.clip = library.keypadAlarmLoop;
-            alarm3DSource.volume = 0.72f;
+            alarm3DSource.volume = 0.72f * GameFlowManager.CurrentSfxVolume;
             alarm3DSource.Play();
             alarmRemainingTimer = Mathf.Max(1f, durationSeconds);
         }
@@ -642,7 +643,7 @@ namespace EvoDNA.Audio
             {
                 dragLoopSource.transform.position = worldPos;
                 if (dragLoopSource.clip != library.propDragLoop) dragLoopSource.clip = library.propDragLoop;
-                dragLoopSource.volume = 0.55f;
+                dragLoopSource.volume = 0.55f * GameFlowManager.CurrentSfxVolume;
                 if (!dragLoopSource.isPlaying) dragLoopSource.Play();
             }
             else if (dragLoopSource.isPlaying)

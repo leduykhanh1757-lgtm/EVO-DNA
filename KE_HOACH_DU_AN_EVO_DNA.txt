@@ -151,11 +151,11 @@ Mục tiêu: Xuống Tầng hầm sửa máy phát điện, bật điện trụ 
 [ ] 2.1. [Dev 4] Xây dựng `SaveManager.cs` (lưu JSON cho 3 khe lưu): Checkpoint
          tự động (CP1-CP4) & Trạm lưu thủ công Safe Room SR1 (Phòng Y tế Tầng 1).
          Đảm bảo khi chết khôi phục đồng bộ túi đồ, cửa, câu đố và trạng thái quái.
-[ ] 2.2. [Dev 3] Làm CĐ2 - Máy phát điện Tầng hầm (`GeneratorController.cs`):
-         lắp 2 Cầu chì + quấn Băng dính cách điện vào dây đứt + gạt cần (3s) ->
-         bật đèn hành lang Tầng hầm + cấp điện cho Thang máy.
-[ ] 2.3. [Dev 3] Làm `ElevatorController.cs` kết nối Tầng hầm <-> Tầng 1 <-> Tầng 2
-         (chỉ chạy khi có điện, đóng cửa 8s + màn hình Loading/chuyển tầng).
+[x] 2.2. [Dev 3] Làm CĐ2 - Máy phát điện Tầng hầm (`GeneratorController.cs`,
+         `GeneratorPuzzle.cs`, `GeneratorPuzzleUI.cs`, `GeneratorLight.cs`):
+         giải mạch bật đèn hành lang Tầng hầm + cấp điện cho Thang máy.
+[x] 2.3. [Dev 3] Làm `ElevatorController.cs` + `ElevatorManager.cs` kết nối
+         Tầng hầm (B1) <-> Tầng 1 (F1) <-> Tầng 2 (F2) (chỉ chạy khi có điện).
 [ ] 2.4. [Dev 1/2] Bake lại NavMesh cho toàn bộ cầu thang & khu vực Tầng hầm;
          kiểm thử quái tuần tra mượt ở cả Tầng 1 và Tầng hầm.
 

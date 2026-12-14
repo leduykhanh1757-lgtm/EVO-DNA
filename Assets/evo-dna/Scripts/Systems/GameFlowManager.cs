@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
+using EvoDNA.Audio;
 using EvoDNA.Interaction;
 using EvoDNA.Player;
 using EvoDNA.UI;
@@ -27,6 +29,13 @@ namespace EvoDNA.Systems
         private const string PrefInvertY = "EvoDNA_InvertY";
         private const string PrefQuality = "EvoDNA_Quality";
         private const string PrefVSync = "EvoDNA_VSync";
+        private const string PrefBrightness = "EvoDNA_Brightness";
+        private const string PrefWindowMode = "EvoDNA_WindowMode";
+        private const string PrefResolution = "EvoDNA_Resolution";
+        private const string PrefShadowQuality = "EvoDNA_ShadowQuality";
+        private const string PrefSfxVolume = "EvoDNA_SfxVolume";
+        private const string PrefMusicVolume = "EvoDNA_MusicVolume";
+        private const string PrefDialogueVolume = "EvoDNA_DialogueVolume";
 
         private static GameFlowManager instance;
         private static int lastEscConsumedFrame = -1;
@@ -52,10 +61,27 @@ namespace EvoDNA.Systems
         public bool InvertMouseY { get; private set; }
         public int QualityIndex { get; private set; } = 1;
         public bool VSyncEnabled { get; private set; } = true;
+        public float Brightness { get; private set; } = 0.5f;
+        public float SfxVolume { get; private set; } = 1f;
+        public float MusicVolume { get; private set; } = 1f;
+        public float DialogueVolume { get; private set; } = 1f;
+        public int WindowModeIndex { get; private set; } = 0;
+        public int ResolutionIndex { get; private set; } = 0;
+        public int ShadowQualityIndex { get; private set; } = 2;
+        private readonly List<AudioSource> cachedAudioSources = new List<AudioSource>();
+        private readonly Dictionary<AudioSource, float> audioSourceBaseVolumes = new Dictionary<AudioSource, float>();
+        private float audioRefreshTimer;
+
+        public string WindowModeLabel => WindowModeIndex == 0 ? "Fullscreen" : WindowModeIndex == 1 ? "Windowed" : "Borderless";
+        public string ResolutionLabel => GetAvailableResolutions().Length > 0 ? GetAvailableResolutions()[Mathf.Clamp(ResolutionIndex, 0, GetAvailableResolutions().Length - 1)].width + " x " + GetAvailableResolutions()[Mathf.Clamp(ResolutionIndex, 0, GetAvailableResolutions().Length - 1)].height : Screen.currentResolution.width + " x " + Screen.currentResolution.height;
+        public string QualityLabel => QualityIndex >= 0 && QualityIndex < QualitySettings.names.Length ? QualitySettings.names[QualityIndex] : "Medium";
+        public string ShadowQualityLabel => new[] { "Low", "Medium", "High" }[Mathf.Clamp(ShadowQualityIndex, 0, 2)];
 
         public static GameFlowState CurrentState => instance != null ? instance.currentState : GameFlowState.Playing;
         public static bool IsGameplayBlocked => instance != null && instance.currentState != GameFlowState.Playing;
         public static bool HasStartedSession => instance != null && instance.hasStartedSession;
+        public static float CurrentMusicVolume => instance != null ? instance.MusicVolume : 1f;
+        public static float CurrentSfxVolume => instance != null ? instance.SfxVolume : 1f;
 
         public static GameFlowManager Instance
         {
@@ -128,7 +154,19 @@ namespace EvoDNA.Systems
         private void Update()
         {
             Keyboard kb = Keyboard.current;
-            if (kb == null || !kb.escapeKey.wasPressedThisFrame) return;
+            if (kb == null) return;
+            if (audioRefreshTimer <= 0f) { RefreshAudioSources(); audioRefreshTimer = 1f; }
+            else audioRefreshTimer -= Time.unscaledDeltaTime;
+            if (currentState == GameFlowState.Settings && kb.bKey.wasPressedThisFrame)
+            {
+                if (GameHUDManager.HasInstance &&
+                    GameHUDManager.Instance.TryCloseResetSettingsPopup())
+                    return;
+
+                CloseSettings();
+                return;
+            }
+            if (!kb.escapeKey.wasPressedThisFrame) return;
 
             // Nhường Esc cho Puzzle Nối Mạch hoặc Bảng Mật Mã nếu chúng đang mở (hoặc vừa đóng trong cùng frame)
             if (lastEscConsumedFrame == Time.frameCount || CircuitPuzzleUI.IsPuzzleOpen || DoorController.IsPasscodePopupOpen)
@@ -138,6 +176,10 @@ namespace EvoDNA.Systems
 
             if (currentState == GameFlowState.Settings)
             {
+                if (GameHUDManager.HasInstance &&
+                    GameHUDManager.Instance.TryCloseResetSettingsPopup())
+                    return;
+
                 CloseSettings();
                 return;
             }
@@ -171,6 +213,7 @@ namespace EvoDNA.Systems
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             GameHUDManager.Instance.ShowFlowScreen(GameFlowState.MainMenu);
+            Debug.Log("[GameFlowManager] State -> MainMenu");
         }
 
         public void StartNewGame()
@@ -210,17 +253,40 @@ namespace EvoDNA.Systems
 
         public void OpenSettings()
         {
-            stateBeforeSettings = (currentState == GameFlowState.MainMenu) ? GameFlowState.MainMenu : GameFlowState.Paused;
+            // Chặn gọi lặp (ví dụ nút đã gắn OnClick trong Inspector và được bind thêm bằng code).
+            // Nếu Settings đang mở thì tuyệt đối không ghi đè màn hình cần quay lại.
+            if (currentState == GameFlowState.Settings)
+                return;
+
+            // Chỉ ghi nhớ nguồn mở Settings đúng một lần khi chuyển màn hình.
+            if (currentState == GameFlowState.MainMenu || GameHUDManager.Instance.IsMainMenuVisible)
+            {
+                stateBeforeSettings = GameFlowState.MainMenu;
+            }
+            else if (currentState == GameFlowState.Paused)
+            {
+                stateBeforeSettings = GameFlowState.Paused;
+            }
+            else
+            {
+                Debug.LogWarning($"[GameFlowManager] OpenSettings được gọi từ trạng thái {currentState}; không mở Settings.");
+                return;
+            }
+
             currentState = GameFlowState.Settings;
             Time.timeScale = 0f;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Settings);
             GameHUDManager.Instance.RefreshSettingsPanel(this);
+            Debug.Log($"[GameFlowManager] State -> Settings (return to {stateBeforeSettings})");
         }
 
         public void CloseSettings()
         {
+            if (GameHUDManager.HasInstance)
+                GameHUDManager.Instance.TryCloseResetSettingsPopup();
+
             SaveSettings();
             if (stateBeforeSettings == GameFlowState.MainMenu)
             {
@@ -233,6 +299,7 @@ namespace EvoDNA.Systems
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
                 GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Paused);
+                Debug.Log("[GameFlowManager] State -> Paused (closed Settings)");
             }
         }
 
@@ -281,6 +348,7 @@ namespace EvoDNA.Systems
             currentState = GameFlowState.Playing;
             Time.timeScale = 1f;
             GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Playing);
+            Debug.Log("[GameFlowManager] State -> Playing");
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
@@ -332,9 +400,46 @@ namespace EvoDNA.Systems
             InvertMouseY = false;
             QualityIndex = Mathf.Clamp(1, 0, Mathf.Max(0, QualitySettings.names.Length - 1));
             VSyncEnabled = true;
+            Brightness = 0.5f;
+            SfxVolume = MusicVolume = DialogueVolume = 1f;
+            WindowModeIndex = 0;
+            ResolutionIndex = 0;
+            ShadowQualityIndex = 1;
+
+            // Ưu tiên độ phân giải mặc định 1920 x 1080 nếu màn hình hỗ trợ.
+            Resolution[] availableResolutions = GetAvailableResolutions();
+            if (availableResolutions != null && availableResolutions.Length > 0)
+            {
+                for (int i = 0; i < availableResolutions.Length; i++)
+                {
+                    if (availableResolutions[i].width == 1920 &&
+                        availableResolutions[i].height == 1080)
+                    {
+                        ResolutionIndex = i;
+                        break;
+                    }
+                }
+                ResolutionIndex = Mathf.Clamp(ResolutionIndex, 0, availableResolutions.Length - 1);
+            }
+
             ApplySettingsToRuntime();
             SaveSettings();
             GameHUDManager.Instance.RefreshSettingsPanel(this);
+
+            // Cập nhật ngay các Slider âm thanh đang hiển thị.
+            AudioSettingsPageController audioPage =
+                FindFirstObjectByType<AudioSettingsPageController>();
+
+            if (audioPage != null)
+            {
+                audioPage.RefreshFromSettings(this);
+            }
+
+            // Refresh the manually-authored Page_Graphics labels after Reset Defaults.
+            GraphicsSettingsPageController graphicsPage =
+                FindFirstObjectByType<GraphicsSettingsPageController>();
+            if (graphicsPage != null)
+                graphicsPage.RefreshValues();
         }
 
         private void LoadSavedSettings()
@@ -342,9 +447,16 @@ namespace EvoDNA.Systems
             MasterVolume = PlayerPrefs.GetFloat(PrefMasterVolume, 1.0f);
             MouseSensitivity = PlayerPrefs.GetFloat(PrefMouseSens, 0.15f);
             InvertMouseY = PlayerPrefs.GetInt(PrefInvertY, 0) == 1;
-            int defaultQ = Mathf.Clamp(QualitySettings.GetQualityLevel(), 0, Mathf.Max(0, QualitySettings.names.Length - 1));
+            int defaultQ = Mathf.Clamp(1, 0, Mathf.Max(0, QualitySettings.names.Length - 1));
             QualityIndex = Mathf.Clamp(PlayerPrefs.GetInt(PrefQuality, defaultQ), 0, Mathf.Max(0, QualitySettings.names.Length - 1));
             VSyncEnabled = PlayerPrefs.GetInt(PrefVSync, 1) == 1;
+            Brightness = PlayerPrefs.GetFloat(PrefBrightness, 0.5f);
+            SfxVolume = PlayerPrefs.GetFloat(PrefSfxVolume, 1f);
+            MusicVolume = PlayerPrefs.GetFloat(PrefMusicVolume, 1f);
+            DialogueVolume = PlayerPrefs.GetFloat(PrefDialogueVolume, 1f);
+            WindowModeIndex = PlayerPrefs.GetInt(PrefWindowMode, 0);
+            ResolutionIndex = PlayerPrefs.GetInt(PrefResolution, 0);
+            ShadowQualityIndex = Mathf.Clamp(PlayerPrefs.GetInt(PrefShadowQuality, 1), 0, 2);
         }
 
         private void SaveSettings()
@@ -354,6 +466,13 @@ namespace EvoDNA.Systems
             PlayerPrefs.SetInt(PrefInvertY, InvertMouseY ? 1 : 0);
             PlayerPrefs.SetInt(PrefQuality, QualityIndex);
             PlayerPrefs.SetInt(PrefVSync, VSyncEnabled ? 1 : 0);
+            PlayerPrefs.SetFloat(PrefBrightness, Brightness);
+            PlayerPrefs.SetFloat(PrefSfxVolume, SfxVolume);
+            PlayerPrefs.SetFloat(PrefMusicVolume, MusicVolume);
+            PlayerPrefs.SetFloat(PrefDialogueVolume, DialogueVolume);
+            PlayerPrefs.SetInt(PrefWindowMode, WindowModeIndex);
+            PlayerPrefs.SetInt(PrefResolution, ResolutionIndex);
+            PlayerPrefs.SetInt(PrefShadowQuality, ShadowQualityIndex);
             PlayerPrefs.Save();
         }
 
@@ -361,10 +480,20 @@ namespace EvoDNA.Systems
         {
             AudioListener.volume = MasterVolume;
             QualitySettings.vSyncCount = VSyncEnabled ? 1 : 0;
+            ApplyWindowMode();
+            ApplyAudioChannelVolumes();
+
+            // Apply the selected quality preset first. Unity may overwrite
+            // shadow-related values when SetQualityLevel is called.
             if (QualityIndex >= 0 && QualityIndex < QualitySettings.names.Length)
             {
                 QualitySettings.SetQualityLevel(QualityIndex, true);
             }
+
+            // Apply the user's independent shadow-resolution choice AFTER
+            // the preset so it is not overwritten by the quality level.
+            QualitySettings.shadowResolution = ShadowQualityIndex <= 0 ? ShadowResolution.Low :
+                ShadowQualityIndex == 1 ? ShadowResolution.Medium : ShadowResolution.High;
 
             CachePlayer();
             if (playerController != null)
@@ -373,5 +502,116 @@ namespace EvoDNA.Systems
                 playerController.SetInvertY(InvertMouseY);
             }
         }
+        public void ApplyAndCloseSettings()
+        {
+            ApplySettingsToRuntime();
+            SaveSettings();
+
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.RefreshSettingsPanel(this);
+            }
+
+            Debug.Log("[GameFlowManager] Đã áp dụng và lưu cài đặt. Giữ nguyên trang Settings.");
+        }
+
+        public void SetMasterVolume(float value) { MasterVolume = Mathf.Clamp01(value); ApplySettingsToRuntime(); GameHUDManager.Instance.RefreshSettingsPanel(this); }
+        public void SetSfxVolume(float value) { SfxVolume = Mathf.Clamp01(value); ApplyAudioChannelVolumes(); }
+        public void SetMusicVolume(float value) { MusicVolume = Mathf.Clamp01(value); ApplyAudioChannelVolumes(); }
+        public void SetDialogueVolume(float value) { DialogueVolume = Mathf.Clamp01(value); ApplyAudioChannelVolumes(); }
+        public void SetBrightness(float value) { Brightness = Mathf.Clamp01(value); GameHUDManager.Instance.RefreshSettingsPanel(this); }
+        public void SetMouseSensitivityNormalized(float value)
+        {
+            MouseSensitivity = Mathf.Lerp(0.05f, 0.50f, Mathf.Clamp01(value));
+            ApplySettingsToRuntime();
+        }
+
+        public void CycleQualityPresetBy(int direction)
+        {
+            int count = Mathf.Max(1, QualitySettings.names.Length);
+            QualityIndex = (QualityIndex + direction + count) % count;
+            ApplySettingsToRuntime(); GameHUDManager.Instance.RefreshSettingsPanel(this);
+        }
+
+        public void CycleShadowQuality(int direction)
+        {
+            ShadowQualityIndex = (ShadowQualityIndex + direction + 3) % 3;
+            ApplySettingsToRuntime(); GameHUDManager.Instance.RefreshSettingsPanel(this);
+        }
+
+        public void CycleWindowMode(int direction)
+        {
+            WindowModeIndex = (WindowModeIndex + direction + 3) % 3;
+            ApplyWindowMode(); GameHUDManager.Instance.RefreshSettingsPanel(this);
+        }
+
+        public void CycleResolution(int direction)
+        {
+            Resolution[] list = GetAvailableResolutions();
+            if (list.Length == 0) return;
+            ResolutionIndex = (ResolutionIndex + direction + list.Length) % list.Length;
+            ApplyWindowMode(); GameHUDManager.Instance.RefreshSettingsPanel(this);
+        }
+
+        private Resolution[] GetAvailableResolutions()
+        {
+            Resolution[] all = Screen.resolutions;
+            if (all == null || all.Length == 0) return new[] { Screen.currentResolution };
+            List<Resolution> unique = new List<Resolution>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                bool exists = false;
+                for (int j = 0; j < unique.Count; j++)
+                    if (unique[j].width == all[i].width && unique[j].height == all[i].height) { exists = true; break; }
+                if (!exists) unique.Add(all[i]);
+            }
+            return unique.ToArray();
+        }
+
+        private void ApplyWindowMode()
+        {
+            Resolution[] list = GetAvailableResolutions();
+            Resolution chosen = list[Mathf.Clamp(ResolutionIndex, 0, list.Length - 1)];
+            FullScreenMode mode = WindowModeIndex == 0 ? FullScreenMode.ExclusiveFullScreen :
+                WindowModeIndex == 1 ? FullScreenMode.Windowed : FullScreenMode.FullScreenWindow;
+            Screen.SetResolution(chosen.width, chosen.height, mode);
+        }
+
+        private void RefreshAudioSources()
+        {
+            AudioSource[] sources = FindObjectsByType<AudioSource>(FindObjectsSortMode.None);
+            Transform audioMgrRoot = AudioManager.HasInstance ? AudioManager.Instance.transform : null;
+            for (int i = 0; i < sources.Length; i++)
+            {
+                AudioSource src = sources[i];
+                if (src == null || audioSourceBaseVolumes.ContainsKey(src)) continue;
+                // AudioManager tự áp dụng MusicVolume & SfxVolume mượt cho crossfade/pool của nó
+                if (audioMgrRoot != null && (src.transform == audioMgrRoot || src.transform.IsChildOf(audioMgrRoot))) continue;
+                audioSourceBaseVolumes[src] = src.volume;
+                cachedAudioSources.Add(src);
+            }
+            ApplyAudioChannelVolumes();
+        }
+
+        private void ApplyAudioChannelVolumes()
+        {
+            for (int i = cachedAudioSources.Count - 1; i >= 0; i--)
+            {
+                AudioSource src = cachedAudioSources[i];
+                if (src == null) { cachedAudioSources.RemoveAt(i); continue; }
+                float baseVolume = audioSourceBaseVolumes.TryGetValue(src, out float v) ? v : src.volume;
+                string category = src.outputAudioMixerGroup != null ? src.outputAudioMixerGroup.name : src.gameObject.name;
+                float channel = 1f;
+                if (category.IndexOf("music", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    category.IndexOf("bgm", System.StringComparison.OrdinalIgnoreCase) >= 0) channel = MusicVolume;
+                else if (category.IndexOf("dialog", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    category.IndexOf("voice", System.StringComparison.OrdinalIgnoreCase) >= 0) channel = DialogueVolume;
+                else if (category.IndexOf("sfx", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    category.IndexOf("ambience", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    category.IndexOf("effect", System.StringComparison.OrdinalIgnoreCase) >= 0) channel = SfxVolume;
+                src.volume = baseVolume * channel;
+            }
+        }
+
     }
 }

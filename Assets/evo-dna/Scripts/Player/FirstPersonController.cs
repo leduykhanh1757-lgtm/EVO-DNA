@@ -475,6 +475,7 @@ namespace EvoDNA.Player
             isDraggingHeavyProp = false;
             isHealingLock = false;
             isAbsorbingLock = false;
+            isElevatorLocked = false;
             IsCrouching = false;
             IsSprinting = false;
             shakeTimer = 0f;

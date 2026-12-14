@@ -1,9 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.SceneManagement;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 using EvoDNA.AI;
 using EvoDNA.Audio;
 using EvoDNA.Player;
@@ -32,7 +37,10 @@ namespace EvoDNA.UI
              ((instance.inventoryPopupRoot != null && instance.inventoryPopupRoot.activeSelf) ||
               (instance.helpPopupRoot != null && instance.helpPopupRoot.activeSelf) ||
               (instance.documentViewerRoot != null && instance.documentViewerRoot.activeSelf) ||
-              (instance.confirmDialogRoot != null && instance.confirmDialogRoot.activeSelf)));
+              (instance.confirmDialogRoot != null && instance.confirmDialogRoot.activeSelf) ||
+               (instance.resetSettingsConfirmPopupRoot != null && instance.resetSettingsConfirmPopupRoot.activeSelf) ||
+               (instance.applySettingsSuccessPopupRoot != null && instance.applySettingsSuccessPopupRoot.activeSelf) ||
+               (instance.exitConfirmPopupRoot != null && instance.exitConfirmPopupRoot.activeSelf)));
 
         public static GameHUDManager Instance
         {
@@ -93,8 +101,33 @@ namespace EvoDNA.UI
 
         // Bottom-Center: Always-visible 9-Slot Hotbar [1-9] (GDD Table 5.1)
         private readonly Image[] hotbarSlotBgs = new Image[9];
-        private readonly Text[] hotbarSlotTexts = new Text[9];
+        private readonly Image[] hotbarSlotIcons = new Image[9];
+        // Hỗ trợ cả TextMeshProUGUI và Legacy Text trong UI thiết kế sẵn.
+        private readonly Component[] hotbarSlotTexts = new Component[9];
         private readonly string[] hotbarSlotItemIds = new string[9];
+        private bool usingSceneHotbar;
+
+        [Serializable]
+        private class HotbarIconMapping
+        {
+            public ItemCategory category;
+            public Sprite sprite;
+        }
+
+        [Header("Hotbar Slot State Sprites")]
+        [Tooltip("Sprite hiển thị khi ô không có vật phẩm.")]
+        [SerializeField] private Sprite emptySlotSprite;
+        [Tooltip("Sprite nền khi ô có vật phẩm nhưng chưa được chọn.")]
+        [SerializeField] private Sprite occupiedSlotSprite;
+        [Tooltip("Sprite nền khi ô đang được chọn.")]
+        [SerializeField] private Sprite selectedSlotSprite;
+        [Header("Hotbar Item Icons")]
+        [Tooltip("Kéo Sprite tương ứng cho từng ItemCategory vào đây trong Inspector.")]
+        [SerializeField] private HotbarIconMapping[] hotbarIconMappings;
+
+        private readonly Vector2[] hotbarBgOriginalOffsetMin = new Vector2[9];
+        private readonly Vector2[] hotbarBgOriginalOffsetMax = new Vector2[9];
+        private readonly Vector2[] hotbarBgOriginalSizeDelta = new Vector2[9];
 
         // Bottom-Right: Weapon HUD, DNA Ability Slot [X], and Flashlight Battery HUD
         private GameObject weaponPanel;
@@ -150,16 +183,37 @@ namespace EvoDNA.UI
         private CircuitPuzzleUI circuitPuzzleUI;
 
         // Game Flow Screens: Main Menu, Pause, Settings, Game Over
-        private GameObject mainMenuRoot;
-        private GameObject continueMainBtnObj;
+        private GameObject sceneMainMenuCanvas;
+        private GameObject sceneSettingsCanvas;
+        private GameObject gameplayHudRoot;
         private GameObject pauseMenuRoot;
+        private GameObject newGameConfirmPopupRoot;
+        private GameObject resetSettingsConfirmPopupRoot;
+        private GameObject applySettingsSuccessPopupRoot;
+        private GameObject exitConfirmPopupRoot;
+        private bool exitPopupOpenedFromPauseMenu;
+
+        [Header("Popup Prefabs")]
+        [SerializeField] private GameObject popupTemplatePrefab;
         private GameObject gameOverRoot;
         private GameObject settingsRoot;
+        private GameObject firstPauseMenuButton;
+        private Texture2D pauseGradientTexture;
+        private Sprite pauseHoverSprite;
+        private Texture2D pauseHoverTexture;
         private Text settingsVolumeText;
         private Text settingsSensText;
         private Text settingsInvertText;
         private Text settingsQualityText;
         private Text settingsVSyncText;
+        private readonly List<GameObject> settingsPageRoots = new List<GameObject>();
+        private readonly List<GameObject> settingsCategoryButtons = new List<GameObject>();
+        private readonly List<SettingsDynamicLabel> settingsDynamicLabels = new List<SettingsDynamicLabel>();
+        private readonly List<Slider> settingsSliders = new List<Slider>();
+        private readonly List<Func<float>> settingsSliderGetters = new List<Func<float>>();
+        private Image settingsBrightnessOverlay;
+        private int activeSettingsPage;
+        private class SettingsDynamicLabel { public Text text; public Func<string> getter; }
 
         // Bound player references
         private FirstPersonController boundPlayer;
@@ -196,7 +250,14 @@ namespace EvoDNA.UI
             }
 
             instance = this;
+            sceneMainMenuCanvas = FindMainMenuCanvas();
+            sceneSettingsCanvas = FindSceneSettingsCanvas();
+            if (sceneSettingsCanvas != null) sceneSettingsCanvas.SetActive(false);
             BuildHUDCanvas();
+            BuildResetSettingsConfirmPopup();
+            BindMainMenuSettingsButtons();
+            BindSceneSettingsBackButton();
+            BindSceneSettingsActionButtons();
         }
 
         private void OnEnable()
@@ -217,6 +278,9 @@ namespace EvoDNA.UI
             {
                 Destroy(bagIconTexture);
             }
+            if (pauseGradientTexture != null) Destroy(pauseGradientTexture);
+            if (pauseHoverSprite != null) Destroy(pauseHoverSprite);
+            if (pauseHoverTexture != null) Destroy(pauseHoverTexture);
             if (instance == this)
             {
                 instance = null;
@@ -412,13 +476,238 @@ namespace EvoDNA.UI
         // LUỒNG MÀN HÌNH (MAIN MENU / PAUSE / SETTINGS / GAME OVER)
         // =====================================================================
 
+        public bool IsMainMenuVisible
+        {
+            get
+            {
+                if (sceneMainMenuCanvas == null) sceneMainMenuCanvas = FindMainMenuCanvas();
+                return sceneMainMenuCanvas != null && sceneMainMenuCanvas.activeInHierarchy;
+            }
+        }
+
+        private GameObject FindMainMenuCanvas()
+        {
+            GameObject found = GameObject.Find("MainMenuVideoCanvas");
+            if (found != null) return found;
+
+            // GameObject.Find bỏ qua object inactive; tìm lại trong scene để hỗ trợ mở Settings nhiều lần.
+            Canvas[] canvases = Resources.FindObjectsOfTypeAll<Canvas>();
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                Canvas c = canvases[i];
+                if (c == null || !c.gameObject.scene.IsValid()) continue;
+                if (c.gameObject.name == "MainMenuVideoCanvas") return c.gameObject;
+            }
+            return null;
+        }
+
+        private GameObject FindSceneSettingsCanvas()
+        {
+            // SettingsCanvas là giao diện được thiết kế sẵn trong Scene, không dùng SettingsScreen dựng bằng code.
+            Transform directChild = transform.Find("SettingsCanvas");
+            if (directChild != null) return directChild.gameObject;
+
+            GameObject found = GameObject.Find("SettingsCanvas");
+            if (found != null) return found;
+
+            Canvas[] canvases = Resources.FindObjectsOfTypeAll<Canvas>();
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                Canvas c = canvases[i];
+                if (c == null || !c.gameObject.scene.IsValid()) continue;
+                if (c.gameObject.name == "SettingsCanvas") return c.gameObject;
+            }
+            return null;
+        }
+
+        
+        private void BindSceneSettingsBackButton()
+        {
+            if (sceneSettingsCanvas == null)
+                sceneSettingsCanvas = FindSceneSettingsCanvas();
+
+            if (sceneSettingsCanvas == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy SettingsCanvas trong Scene.", this);
+                return;
+            }
+
+            Button[] buttons = sceneSettingsCanvas.GetComponentsInChildren<Button>(true);
+
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Button button = buttons[i];
+                if (button == null) continue;
+
+                string buttonName = button.gameObject.name ?? string.Empty;
+
+                // Chỉ nhận đúng tên nút Back, không nhận nhầm Background.
+                bool isBackButton =
+                    buttonName.Equals("SettingsBackButton", StringComparison.OrdinalIgnoreCase) ||
+                    buttonName.Equals("BackButton", StringComparison.OrdinalIgnoreCase) ||
+                    buttonName.Equals("Button_Back", StringComparison.OrdinalIgnoreCase) ||
+                    buttonName.Equals("QuayLai", StringComparison.OrdinalIgnoreCase);
+
+                if (isBackButton)
+                {
+                    button.onClick.RemoveListener(
+                        () => GameFlowManager.Instance.CloseSettings());
+
+                    button.onClick.AddListener(
+                        () => GameFlowManager.Instance.CloseSettings());
+
+                    Debug.Log($"[GameHUDManager] Bound Settings back button: {buttonName}", button);
+                }
+            }
+        }
+
+
+        
+        private void BindMainMenuSettingsButtons()
+        {
+            if (sceneMainMenuCanvas == null)
+                sceneMainMenuCanvas = FindMainMenuCanvas();
+
+            if (sceneMainMenuCanvas == null) return;
+
+            // Tạm thời ẩn nút Tiếp tục cho đến khi phiên bản lưu/tải Checkpoint
+            // được cập nhật và tích hợp lại. Tìm theo tên trong Main Menu Canvas.
+            Transform continueButtonTransform =
+                FindChildRecursive(sceneMainMenuCanvas.transform, "Btn_Continue");
+            if (continueButtonTransform != null)
+                continueButtonTransform.gameObject.SetActive(false);
+
+            Button[] buttons =
+                sceneMainMenuCanvas.GetComponentsInChildren<Button>(true);
+
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Button button = buttons[i];
+                if (button == null) continue;
+
+                string buttonName = button.gameObject.name ?? "";
+                string labelText = GetComponentTextProperty(button.transform);
+
+                bool isSettingsButton =
+                    buttonName.IndexOf("setting",
+                        StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    buttonName.IndexOf("cài đặt",
+                        StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    labelText.IndexOf("setting",
+                        StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    labelText.IndexOf("cài đặt",
+                        StringComparison.OrdinalIgnoreCase) >= 0;
+
+                bool isExitButton =
+                    buttonName.Equals("Btn_Exit",
+                        StringComparison.OrdinalIgnoreCase) ||
+                    buttonName.IndexOf("exit",
+                        StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    labelText.Trim().Equals("Thoát",
+                        StringComparison.OrdinalIgnoreCase);
+
+                if (isSettingsButton)
+                {
+                    button.onClick.RemoveListener(OpenSettingsFromMainMenu);
+                    button.onClick.AddListener(OpenSettingsFromMainMenu);
+                }
+
+                if (isExitButton)
+                {
+                    // Xóa cả các sự kiện OnClick cũ được cấu hình trong Inspector
+                    // để tránh Application.Quit() chạy đồng thời với Popup.
+                    button.onClick = new Button.ButtonClickedEvent();
+                    button.onClick.AddListener(OpenExitConfirmPopup);
+
+                    Debug.Log("[GameHUDManager] Đã liên kết nút Thoát Main Menu với Popup.");
+                }
+            }
+        }
+
+
+        private Transform FindChildRecursive(Transform parent, string targetName)
+        {
+            if (parent == null) return null;
+
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform child = parent.GetChild(i);
+                if (child.name.Equals(targetName, StringComparison.OrdinalIgnoreCase))
+                    return child;
+
+                Transform nested = FindChildRecursive(child, targetName);
+                if (nested != null) return nested;
+            }
+
+            return null;
+        }
+
+        private string GetComponentTextProperty(Transform root)
+        {
+            Component[] components = root.GetComponentsInChildren<Component>(true);
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component component = components[i];
+                if (component == null) continue;
+                Type type = component.GetType();
+                if (type.Name != "TextMeshProUGUI" && type.Name != "TMP_Text") continue;
+                PropertyInfo textProperty = type.GetProperty("text", BindingFlags.Instance | BindingFlags.Public);
+                if (textProperty != null)
+                {
+                    object value = textProperty.GetValue(component, null);
+                    if (value is string text) return text;
+                }
+            }
+            return string.Empty;
+        }
+
+        public void OpenSettingsFromMainMenu()
+        {
+            GameFlowManager.Instance.OpenSettings();
+        }
+
         public void ShowFlowScreen(GameFlowState state)
         {
-            if (mainMenuRoot != null) mainMenuRoot.SetActive(state == GameFlowState.MainMenu);
-            if (continueMainBtnObj != null) continueMainBtnObj.SetActive(GameFlowManager.HasStartedSession);
-            if (pauseMenuRoot != null) pauseMenuRoot.SetActive(state == GameFlowState.Paused);
-            if (gameOverRoot != null) gameOverRoot.SetActive(state == GameFlowState.GameOver);
-            if (settingsRoot != null) settingsRoot.SetActive(state == GameFlowState.Settings);
+            if (sceneMainMenuCanvas == null) sceneMainMenuCanvas = FindMainMenuCanvas();
+            if (sceneSettingsCanvas == null) sceneSettingsCanvas = FindSceneSettingsCanvas();
+
+            bool showMainMenu = state == GameFlowState.MainMenu;
+            bool showSettings = state == GameFlowState.Settings;
+            bool showGameplayHud = state == GameFlowState.Playing;
+
+            // Main Menu và Settings là hai màn hình riêng, không chồng lên nhau.
+            if (sceneMainMenuCanvas != null)
+                sceneMainMenuCanvas.SetActive(showMainMenu);
+
+            if (sceneSettingsCanvas != null)
+            {
+                sceneSettingsCanvas.SetActive(showSettings);
+                if (showSettings) sceneSettingsCanvas.transform.SetAsLastSibling();
+            }
+
+            // Tắt SettingsScreen cũ dựng bằng code; chỉ dùng SettingsCanvas trong Scene.
+            if (settingsRoot != null) settingsRoot.SetActive(false);
+
+            // HUD gameplay chỉ tồn tại khi thực sự đang chơi. Main Menu, Settings, Pause và Game Over không có HUD.
+            if (gameplayHudRoot != null) gameplayHudRoot.SetActive(showGameplayHud);
+
+            if (pauseMenuRoot != null)
+            {
+                bool showPause = state == GameFlowState.Paused;
+                pauseMenuRoot.SetActive(showPause);
+                if (showPause && firstPauseMenuButton != null && EventSystem.current != null)
+                    EventSystem.current.SetSelectedGameObject(firstPauseMenuButton);
+            }
+
+            if (gameOverRoot != null)
+                gameOverRoot.SetActive(state == GameFlowState.GameOver);
+
+            if (state == GameFlowState.MainMenu || state == GameFlowState.Settings || state == GameFlowState.Paused || state == GameFlowState.GameOver)
+            {
+                if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
         }
 
         public void RefreshSettingsPanel(GameFlowManager flow)
@@ -435,6 +724,14 @@ namespace EvoDNA.UI
                 settingsQualityText.text = qName.ToUpperInvariant();
             }
             if (settingsVSyncText != null) settingsVSyncText.text = flow.VSyncEnabled ? "BẬT" : "TẮT";
+            for (int i = 0; i < settingsDynamicLabels.Count; i++)
+                if (settingsDynamicLabels[i].text != null && settingsDynamicLabels[i].getter != null)
+                    settingsDynamicLabels[i].text.text = settingsDynamicLabels[i].getter();
+            for (int i = 0; i < settingsSliders.Count; i++)
+                if (settingsSliders[i] != null && settingsSliderGetters[i] != null)
+                    settingsSliders[i].SetValueWithoutNotify(settingsSliderGetters[i]());
+            if (settingsBrightnessOverlay != null)
+                settingsBrightnessOverlay.color = new Color(0f, 0f, 0f, (1f - flow.Brightness) * 0.45f);
         }
 
         // =====================================================================
@@ -541,6 +838,8 @@ namespace EvoDNA.UI
             if (helpPopupRoot != null) helpPopupRoot.SetActive(false);
             if (documentViewerRoot != null) documentViewerRoot.SetActive(false);
             if (confirmDialogRoot != null) confirmDialogRoot.SetActive(false);
+            if (resetSettingsConfirmPopupRoot != null) resetSettingsConfirmPopupRoot.SetActive(false);
+            if (exitConfirmPopupRoot != null) exitConfirmPopupRoot.SetActive(false);
         }
 
         public void CloseAllOverlayPopups()
@@ -592,29 +891,52 @@ namespace EvoDNA.UI
             int count = entries != null ? entries.Count : 0;
             int selectedIdx = boundInventory != null ? boundInventory.SelectedHotbarIndex : -1;
 
-            // 1. Cập nhật Thanh Hành Trang 9 ô luôn hiển thị ở giữa dưới màn hình (GDD Bảng 5.1)
+            // 1. Cập nhật Hotbar 9 ô: Empty / Occupied / Selected.
             for (int i = 0; i < 9; i++)
             {
-                if (hotbarSlotBgs[i] == null || hotbarSlotTexts[i] == null) continue;
+                if (hotbarSlotBgs[i] == null) continue;
 
-                bool isSelected = (i == selectedIdx);
-                hotbarSlotBgs[i].color = isSelected
-                    ? new Color(0.16f, 0.48f, 0.56f, 0.94f)
-                    : new Color(0.06f, 0.09f, 0.14f, 0.84f);
+                bool hasItem = entries != null && i < count && entries[i].count > 0;
+                bool isSelected = i == selectedIdx;
 
-                if (i < count)
+                // Trạng thái được ưu tiên: Selected > Occupied > Empty.
+                Sprite stateSprite = isSelected
+                    ? selectedSlotSprite
+                    : (hasItem ? occupiedSlotSprite : emptySlotSprite);
+
+                if (stateSprite != null)
+                    hotbarSlotBgs[i].sprite = stateSprite;
+
+                hotbarSlotBgs[i].type = Image.Type.Simple;
+                hotbarSlotBgs[i].preserveAspect = true;
+                hotbarSlotBgs[i].color = Color.white;
+
+                ApplyHotbarSlotBackgroundSize(i, isSelected);
+
+                if (hasItem)
                 {
-                    InventoryEntry e = entries[i];
-                    hotbarSlotItemIds[i] = e.itemId;
-                    string shortName = e.displayName.Length > 10 ? e.displayName.Substring(0, 10) : e.displayName;
-                    hotbarSlotTexts[i].text = $"[{i + 1}]\n{shortName}\nx{e.count}";
-                    hotbarSlotTexts[i].color = Color.white;
+                    InventoryEntry entry = entries[i];
+                    hotbarSlotItemIds[i] = entry.itemId;
+
+                    // Chỉ hiển thị số lượng, tuyệt đối không hiển thị tên vật phẩm.
+                    SetHotbarText(i, entry.count.ToString());
+
+                    if (hotbarSlotIcons[i] != null)
+                    {
+                        Sprite itemSprite = GetHotbarIcon(entry.category);
+                        hotbarSlotIcons[i].sprite = itemSprite;
+                        hotbarSlotIcons[i].preserveAspect = true;
+                        hotbarSlotIcons[i].raycastTarget = false;
+                        hotbarSlotIcons[i].gameObject.SetActive(itemSprite != null);
+                    }
                 }
                 else
                 {
                     hotbarSlotItemIds[i] = string.Empty;
-                    hotbarSlotTexts[i].text = $"[{i + 1}]\n---";
-                    hotbarSlotTexts[i].color = new Color(0.45f, 0.52f, 0.60f, 0.8f);
+                    SetHotbarText(i, string.Empty);
+
+                    if (hotbarSlotIcons[i] != null)
+                        hotbarSlotIcons[i].gameObject.SetActive(false);
                 }
             }
 
@@ -900,7 +1222,8 @@ namespace EvoDNA.UI
 
             hudCanvas = gameObject.AddComponent<Canvas>();
             hudCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            hudCanvas.sortingOrder = 100;
+            hudCanvas.overrideSorting = true;
+            hudCanvas.sortingOrder = 32000;
 
             CanvasScaler scaler = gameObject.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -1003,10 +1326,14 @@ namespace EvoDNA.UI
             BuildHelpPopup();
             BuildPasscodePopup();
 
+            // Gom toàn bộ HUD và popup gameplay vào một root riêng để ẩn hoàn toàn ở Main Menu/Settings.
+            GroupGameplayHudElements();
+
             // 11. Luồng màn hình chính: Main Menu, Pause, Settings, Game Over
-            BuildMainMenuScreen();
+            // Main MenuVideoCanvas và SettingsCanvas đều dùng giao diện đã thiết kế trong Scene.
             BuildPauseMenuScreen();
-            BuildSettingsScreen();
+            // Không gọi BuildSettingsScreen(): tránh tạo một SettingsScreen thứ hai bằng code.
+            settingsRoot = null;
             BuildGameOverScreen();
 
             // 12. Lớp Fade đen ngắn cho sự kiện cốt truyện SB5
@@ -1021,6 +1348,31 @@ namespace EvoDNA.UI
             blackFadeImage.color = Color.black;
             blackFadeImage.raycastTarget = false;
             fadeObj.SetActive(false);
+        }
+
+        private void GroupGameplayHudElements()
+        {
+            if (gameplayHudRoot != null) return;
+
+            gameplayHudRoot = new GameObject("GameplayHUD_Root", typeof(RectTransform));
+            gameplayHudRoot.transform.SetParent(transform, false);
+            RectTransform rootRect = gameplayHudRoot.GetComponent<RectTransform>();
+            rootRect.anchorMin = Vector2.zero;
+            rootRect.anchorMax = Vector2.one;
+            rootRect.offsetMin = Vector2.zero;
+            rootRect.offsetMax = Vector2.zero;
+
+            // Tất cả UI con đã được tạo đến thời điểm này thuộc gameplay. EventSystem phải ở ngoài root.
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                Transform child = transform.GetChild(i);
+                if (child == gameplayHudRoot.transform) continue;
+                if (sceneSettingsCanvas != null && child.gameObject == sceneSettingsCanvas) continue;
+                if (child.GetComponent<EventSystem>() != null) continue;
+                child.SetParent(gameplayHudRoot.transform, false);
+            }
+
+            gameplayHudRoot.SetActive(false);
         }
 
         private void BuildHealthAndStaminaHUD()
@@ -1062,25 +1414,244 @@ namespace EvoDNA.UI
 
         private void BuildBottomHotbarHUD()
         {
-            const float slotW = 86f;
-            const float slotH = 68f;
-            const float gap = 6f;
-            float totalW = 9 * slotW + 8 * gap + 16f;
+            // Không tạo Hotbar mới bằng code nữa. Chỉ dùng 9 ô được thiết kế trong Scene.
+            HideLegacyCodeHotbar();
 
-            GameObject barRoot = CreatePanel("BottomHotbar9", transform, new Vector2(0.5f, 0f), new Vector2(0f, 48f), new Vector2(totalW, slotH + 12f), new Color(0.03f, 0.05f, 0.08f, 0.72f));
-            barRoot.GetComponent<Image>().raycastTarget = false;
-
-            float startX = -((9 * slotW + 8 * gap) * 0.5f) + slotW * 0.5f;
-            for (int i = 0; i < 9; i++)
+            if (TryBindSceneHotbar())
             {
-                int slotIdx = i;
-                GameObject slotObj = CreatePanel($"HotbarSlot_{i + 1}", barRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(startX + i * (slotW + gap), 0f), new Vector2(slotW, slotH), new Color(0.06f, 0.09f, 0.14f, 0.84f));
-                Button btn = slotObj.AddComponent<Button>();
-                btn.onClick.AddListener(() => HandleInventorySlotClicked(slotIdx));
+                usingSceneHotbar = true;
+                Debug.Log("[GameHUDManager] SUCCESS: Đã bind đủ 9 slot Hotbar trong Scene.", this);
+                return;
+            }
 
-                hotbarSlotBgs[i] = slotObj.GetComponent<Image>();
-                hotbarSlotTexts[i] = CreateText("SlotTxt", slotObj.transform, $"[{i + 1}]\n---", 13, new Color(0.5f, 0.56f, 0.64f, 0.8f), TextAnchor.MiddleCenter);
+            usingSceneHotbar = false;
+            Debug.LogError(
+                "[GameHUDManager] Không tìm thấy đủ Slot_01..Slot_09 trong Scene. " +
+                "Hotbar code cũ đã bị vô hiệu hóa để tránh hiển thị thanh trùng. " +
+                "Kiểm tra tên các slot trong Hierarchy.",
+                this);
+        }
+
+        private void HideLegacyCodeHotbar()
+        {
+            // Tìm cả object active/inactive trong Scene, không đụng tới HotbarRoot mới.
+            Transform[] allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
+            int hiddenCount = 0;
+            for (int i = 0; i < allTransforms.Length; i++)
+            {
+                Transform candidate = allTransforms[i];
+                if (candidate == null || !candidate.gameObject.scene.IsValid())
+                    continue;
+
+                if (candidate.name.Equals("BottomHotbar9", StringComparison.OrdinalIgnoreCase))
+                {
+                    candidate.gameObject.SetActive(false);
+                    hiddenCount++;
+                }
+            }
+
+            if (hiddenCount > 0)
+                Debug.Log($"[GameHUDManager] Đã ẩn {hiddenCount} BottomHotbar9 cũ.", this);
+        }
+
+        private Transform FindSceneTransformByName(string targetName)
+        {
+            if (string.IsNullOrWhiteSpace(targetName)) return null;
+
+            Transform[] allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
+            for (int i = 0; i < allTransforms.Length; i++)
+            {
+                Transform candidate = allTransforms[i];
+                if (candidate == null || !candidate.gameObject.scene.IsValid())
+                    continue;
+
+                if (candidate.name.Equals(targetName, StringComparison.OrdinalIgnoreCase))
+                    return candidate;
+            }
+
+            return null;
+        }
+
+        private bool TryBindSceneHotbar()
+        {
+            // Tìm từng slot trực tiếp trong Scene để không phụ thuộc HotbarRoot/HotbarFrame
+            // có bị lồng thêm một cấp hoặc đổi vị trí trong Hierarchy hay không.
+            Transform[] slots = new Transform[9];
+
+            for (int i = 0; i < slots.Length; i++)
+            {
+                slots[i] = FindSceneTransformByName($"Slot_{i + 1:00}");
+                if (slots[i] == null)
+                {
+                    Debug.LogError(
+                        $"[GameHUDManager] Không tìm thấy GameObject Slot_{i + 1:00} trong Scene.",
+                        this);
+                    return false;
+                }
+            }
+
+            // Đảm bảo các slot đều thuộc cùng một HotbarFrame để tránh bind nhầm UI khác.
+            Transform commonParent = slots[0].parent;
+            if (commonParent == null)
+            {
+                Debug.LogError("[GameHUDManager] Slot_01 không có parent hợp lệ.", this);
+                return false;
+            }
+
+            for (int i = 1; i < slots.Length; i++)
+            {
+                if (slots[i].parent != commonParent)
+                {
+                    Debug.LogError(
+                        "[GameHUDManager] 9 slot tìm thấy không cùng parent. " +
+                        "Không thể bind Hotbar an toàn.",
+                        this);
+                    return false;
+                }
+            }
+
+            for (int i = 0; i < slots.Length; i++)
+            {
+                Transform slot = slots[i];
+                Transform bgTransform = FindChildRecursive(slot, "SlotBackground");
+                Transform iconTransform = FindChildRecursive(slot, "ItemIcon");
+                Transform countTransform = FindChildRecursive(slot, "CountText");
+
+                hotbarSlotBgs[i] = bgTransform != null
+                    ? bgTransform.GetComponent<Image>()
+                    : slot.GetComponent<Image>();
+
+                hotbarSlotIcons[i] = iconTransform != null
+                    ? iconTransform.GetComponent<Image>()
+                    : null;
+
+                hotbarSlotTexts[i] = FindTextComponent(countTransform);
+
+                if (hotbarSlotBgs[i] == null)
+                {
+                    Debug.LogError($"[GameHUDManager] Slot_{i + 1:00} thiếu Image SlotBackground.", slot);
+                    return false;
+                }
+
+                RectTransform bgRect = hotbarSlotBgs[i].rectTransform;
+                hotbarBgOriginalOffsetMin[i] = bgRect.offsetMin;
+                hotbarBgOriginalOffsetMax[i] = bgRect.offsetMax;
+                hotbarBgOriginalSizeDelta[i] = bgRect.sizeDelta;
+
+                if (hotbarSlotTexts[i] == null)
+                {
+                    Debug.LogError($"[GameHUDManager] Slot_{i + 1:00} thiếu Text/TMP trong CountText.", slot);
+                    return false;
+                }
+
+                Button button = slot.GetComponent<Button>();
+                if (button == null) button = slot.gameObject.AddComponent<Button>();
+                if (button.targetGraphic == null)
+                    button.targetGraphic = hotbarSlotBgs[i];
+
+                int slotIndex = i;
+                button.onClick.AddListener(() => HandleInventorySlotClicked(slotIndex));
+
+                hotbarSlotBgs[i].raycastTarget = true;
+
+                if (hotbarSlotIcons[i] != null)
+                {
+                    hotbarSlotIcons[i].raycastTarget = false;
+                    hotbarSlotIcons[i].gameObject.SetActive(false);
+                }
+
+                SetComponentText(hotbarSlotTexts[i], string.Empty);
+                Graphic textGraphic = hotbarSlotTexts[i] as Graphic;
+                if (textGraphic != null) textGraphic.raycastTarget = false;
+
                 hotbarSlotItemIds[i] = string.Empty;
+            }
+
+            return true;
+        }
+
+        private void ApplyHotbarSlotBackgroundSize(int slotIndex, bool selected)
+        {
+            if (slotIndex < 0 || slotIndex >= hotbarSlotBgs.Length ||
+                hotbarSlotBgs[slotIndex] == null)
+                return;
+
+            RectTransform rect = hotbarSlotBgs[slotIndex].rectTransform;
+            if (selected)
+            {
+                // Mở rộng khung White ra ngoài 5px mỗi cạnh.
+                // Khi nền gốc có Left/Right/Top/Bottom = 0,
+                // trạng thái được chọn sẽ thành -5 ở cả bốn cạnh.
+                rect.offsetMin = hotbarBgOriginalOffsetMin[slotIndex] -
+                    new Vector2(5f, 5f);
+                rect.offsetMax = hotbarBgOriginalOffsetMax[slotIndex] +
+                    new Vector2(5f, 5f);
+            }
+            else
+            {
+                rect.offsetMin = hotbarBgOriginalOffsetMin[slotIndex];
+                rect.offsetMax = hotbarBgOriginalOffsetMax[slotIndex];
+            }
+        }
+
+        private Component FindTextComponent(Transform root)
+        {
+            if (root == null) return null;
+
+            Component[] components = root.GetComponentsInChildren<Component>(true);
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component component = components[i];
+                if (component == null) continue;
+
+                string typeName = component.GetType().Name;
+                if (typeName == "TextMeshProUGUI" ||
+                    typeName == "TMP_Text" ||
+                    component is Text)
+                    return component;
+            }
+
+            return null;
+        }
+
+        private Sprite GetHotbarIcon(ItemCategory category)
+        {
+            if (hotbarIconMappings == null) return null;
+
+            for (int i = 0; i < hotbarIconMappings.Length; i++)
+            {
+                HotbarIconMapping mapping = hotbarIconMappings[i];
+                if (mapping != null && mapping.category == category && mapping.sprite != null)
+                    return mapping.sprite;
+            }
+
+            return null;
+        }
+
+        private void SetHotbarText(int slotIndex, string value)
+        {
+            if (slotIndex < 0 || slotIndex >= hotbarSlotTexts.Length) return;
+            SetComponentText(hotbarSlotTexts[slotIndex], value);
+        }
+
+        private void SetComponentText(Component component, string value)
+        {
+            if (component == null) return;
+
+            Text legacyText = component as Text;
+            if (legacyText != null)
+            {
+                legacyText.text = value;
+                return;
+            }
+
+            PropertyInfo textProperty = component.GetType().GetProperty(
+                "text", BindingFlags.Instance | BindingFlags.Public);
+
+            if (textProperty != null && textProperty.CanWrite &&
+                textProperty.PropertyType == typeof(string))
+            {
+                textProperty.SetValue(component, value, null);
             }
         }
 
@@ -1199,28 +1770,7 @@ namespace EvoDNA.UI
             GameObject badgeObj = CreatePanel("BagCountBadge", bagBtnObj.transform, new Vector2(1f, 0.5f), new Vector2(-18f, 0f), new Vector2(28f, 28f), new Color(0.16f, 0.62f, 0.45f, 1f));
             bagBadgeText = CreateText("BadgeText", badgeObj.transform, "0", 15, Color.white, TextAnchor.MiddleCenter);
 
-            GameObject helpBtnObj = CreatePanel("Btn_HelpHUD", transform, new Vector2(1f, 1f), new Vector2(-312f, -44f), new Vector2(180f, 54f), new Color(0.11f, 0.14f, 0.2f, 0.92f));
-            Button helpBtn = helpBtnObj.AddComponent<Button>();
-            helpBtn.onClick.AddListener(ToggleHelpPopup);
 
-            GameObject qBadge = CreatePanel("HelpIconBadge", helpBtnObj.transform, new Vector2(0f, 0.5f), new Vector2(24f, 0f), new Vector2(28f, 28f), new Color(0.85f, 0.62f, 0.18f, 1f));
-            CreateText("QMark", qBadge.transform, "?", 19, new Color(0.08f, 0.08f, 0.1f, 1f), TextAnchor.MiddleCenter);
-
-            GameObject helpLabelObj = new GameObject("HelpLabel");
-            helpLabelObj.transform.SetParent(helpBtnObj.transform, false);
-            RectTransform hlRt = helpLabelObj.AddComponent<RectTransform>();
-            hlRt.anchorMin = Vector2.zero;
-            hlRt.anchorMax = Vector2.one;
-            hlRt.offsetMin = new Vector2(44f, 0f);
-            hlRt.offsetMax = new Vector2(-6f, 0f);
-            Text helpLabel = helpLabelObj.AddComponent<Text>();
-            helpLabel.font = defaultFont;
-            helpLabel.text = "HƯỚNG DẪN\n[F1 / Esc]";
-            helpLabel.fontSize = 14;
-            helpLabel.fontStyle = FontStyle.Bold;
-            helpLabel.color = new Color(1f, 0.94f, 0.72f, 1f);
-            helpLabel.alignment = TextAnchor.MiddleLeft;
-            helpLabel.raycastTarget = false;
         }
 
         private void BuildInventoryPopup()
@@ -1386,75 +1936,1097 @@ namespace EvoDNA.UI
             helpPopupRoot.SetActive(false);
         }
 
-        private void BuildMainMenuScreen()
-        {
-            mainMenuRoot = CreateFullScreenOverlay("MainMenuScreen", new Color(0.02f, 0.03f, 0.05f, 0.94f));
-
-            GameObject card = CreatePanel("MainMenuCard", mainMenuRoot.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(540f, 520f), new Color(0.06f, 0.09f, 0.13f, 0.96f));
-            AddPanelOutline(card, new Color(0.18f, 0.52f, 0.62f, 0.85f), 2f);
-            CreateTextAt(card.transform, "GameTitle", "EVO-DNA", 52, new Color(0.28f, 0.88f, 0.96f, 1f), new Vector2(0f, 185f), new Vector2(480f, 70f));
-            CreateTextAt(card.transform, "Subtitle", "KINH DỊ SINH TỒN / GIẢI ĐỐ 3D — TẦNG 1", 16, new Color(0.78f, 0.86f, 0.92f, 1f), new Vector2(0f, 132f), new Vector2(480f, 30f));
-
-            CreateButton(card.transform, "BẮT ĐẦU GAME", new Vector2(0f, 52f), new Vector2(340f, 52f), () => GameFlowManager.Instance.StartNewGame(), new Color(0.14f, 0.48f, 0.36f, 1f));
-
-            GameObject contBtn = CreatePanel("Btn_Continue", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -14f), new Vector2(340f, 50f), new Color(0.16f, 0.36f, 0.52f, 1f));
-            contBtn.AddComponent<Button>().onClick.AddListener(() => GameFlowManager.Instance.ContinueGame());
-            CreateText("Label", contBtn.transform, "TIẾP TỤC", 18, Color.white, TextAnchor.MiddleCenter);
-            continueMainBtnObj = contBtn;
-            continueMainBtnObj.SetActive(false);
-
-            CreateButton(card.transform, "CÀI ĐẶT", new Vector2(0f, -80f), new Vector2(340f, 50f), () => GameFlowManager.Instance.OpenSettings(), new Color(0.18f, 0.24f, 0.32f, 1f));
-            CreateButton(card.transform, "THOÁT GAME", new Vector2(0f, -146f), new Vector2(340f, 50f), () => GameFlowManager.Instance.QuitGame(), new Color(0.48f, 0.16f, 0.16f, 1f));
-
-            CreateTextAt(card.transform, "WarningNote", "Cảnh báo: Trò chơi có yếu tố kinh dị, bóng tối và âm thanh đột ngột.", 13, new Color(0.65f, 0.70f, 0.76f, 1f), new Vector2(0f, -218f), new Vector2(490f, 36f));
-            mainMenuRoot.SetActive(false);
-        }
-
         private void BuildPauseMenuScreen()
         {
-            pauseMenuRoot = CreateFullScreenOverlay("PauseMenuScreen", new Color(0.02f, 0.03f, 0.06f, 0.78f));
+            pauseMenuRoot = CreateFullScreenOverlay("PauseMenuScreen", Color.clear);
 
-            GameObject card = CreatePanel("PauseCard", pauseMenuRoot.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(440f, 420f), new Color(0.06f, 0.09f, 0.14f, 0.97f));
-            AddPanelOutline(card, new Color(0.18f, 0.48f, 0.58f, 0.85f), 2f);
-            CreateTextAt(card.transform, "PauseTitle", "TẠM DỪNG", 32, new Color(0.90f, 0.96f, 1f, 1f), new Vector2(0f, 152f), new Vector2(380f, 48f));
+            // Root trong suốt; các lớp hình ảnh bên dưới không chặn thao tác chuột.
+            Image pauseRootImage = pauseMenuRoot.GetComponent<Image>();
+            if (pauseRootImage != null)
+            {
+                pauseRootImage.color = Color.clear;
+                pauseRootImage.raycastTarget = true;
+            }
+            pauseMenuRoot.transform.SetAsLastSibling();
 
-            CreateButton(card.transform, "TIẾP TỤC [Esc]", new Vector2(0f, 70f), new Vector2(310f, 48f), () => GameFlowManager.Instance.ResumeGame(), new Color(0.14f, 0.48f, 0.34f, 1f));
-            CreateButton(card.transform, "HƯỚNG DẪN ĐIỀU KHIỂN", new Vector2(0f, 6f), new Vector2(310f, 48f), ToggleHelpPopup, new Color(0.22f, 0.34f, 0.46f, 1f));
-            CreateButton(card.transform, "CÀI ĐẶT", new Vector2(0f, -58f), new Vector2(310f, 48f), () => GameFlowManager.Instance.OpenSettings(), new Color(0.18f, 0.24f, 0.32f, 1f));
-            CreateButton(card.transform, "VỀ MÀN HÌNH CHÍNH", new Vector2(0f, -122f), new Vector2(310f, 48f), () => GameFlowManager.Instance.ReturnToMainMenu(), new Color(0.50f, 0.17f, 0.17f, 1f));
+            // Lớp nền dùng đúng sprite Rectangle 9 của Main Menu/Figma.
+            GameObject baseOverlay = new GameObject("Overlay_Rectangle9", typeof(RectTransform), typeof(Image));
+            baseOverlay.transform.SetParent(pauseMenuRoot.transform, false);
+            RectTransform baseRt = baseOverlay.GetComponent<RectTransform>();
+            baseRt.anchorMin = Vector2.zero;
+            baseRt.anchorMax = Vector2.one;
+            baseRt.offsetMin = Vector2.zero;
+            baseRt.offsetMax = Vector2.zero;
+            Image baseImage = baseOverlay.GetComponent<Image>();
+            baseImage.sprite = LoadPauseSprite("background effect");
+            baseImage.color = Color.white;
+            baseImage.type = Image.Type.Simple;
+            baseImage.preserveAspect = false;
+            baseImage.raycastTarget = false;
 
+            // Dải chuyển sắc ngang Rectangle 38.
+            GameObject gradientBand = new GameObject("Overlay_Rectangle38", typeof(RectTransform), typeof(Image));
+            gradientBand.transform.SetParent(pauseMenuRoot.transform, false);
+            RectTransform bandRt = gradientBand.GetComponent<RectTransform>();
+            bandRt.anchorMin = new Vector2(0f, 0.2f);
+            bandRt.anchorMax = new Vector2(1f, 0.65f);
+            bandRt.offsetMin = Vector2.zero;
+            bandRt.offsetMax = Vector2.zero;
+            Image gradientImage = gradientBand.GetComponent<Image>();
+            gradientImage.sprite = LoadPauseSprite("Rectangle 38");
+            gradientImage.color = Color.white;
+            gradientImage.type = Image.Type.Simple;
+            gradientImage.preserveAspect = false;
+            gradientImage.raycastTarget = false;
+
+            // Tiêu đề đặt cùng vị trí và kích thước với logo Main Menu.
+            Sprite pauseTitleSprite = LoadPauseSprite("TẠM DỪNG");
+            if (pauseTitleSprite == null)
+                pauseTitleSprite = LoadPauseSprite("TAM DUNG");
+
+            if (pauseTitleSprite != null)
+            {
+                GameObject titleObject = new GameObject("PauseTitleImage", typeof(RectTransform), typeof(Image));
+                titleObject.transform.SetParent(pauseMenuRoot.transform, false);
+                RectTransform titleRt = titleObject.GetComponent<RectTransform>();
+                titleRt.anchorMin = new Vector2(0f, 1f);
+                titleRt.anchorMax = new Vector2(0f, 1f);
+                titleRt.pivot = new Vector2(0f, 1f);
+                titleRt.anchoredPosition = new Vector2(100f, -60f);
+                titleRt.sizeDelta = new Vector2(850f, 267f);
+                Image titleImage = titleObject.GetComponent<Image>();
+                titleImage.sprite = pauseTitleSprite;
+                titleImage.color = Color.white;
+                titleImage.preserveAspect = true;
+                titleImage.raycastTarget = false;
+            }
+            else
+            {
+                Debug.LogWarning("[GameHUDManager] Không tìm thấy Sprite 'TẠM DỪNG' trong Assets/evo-dna/UI/Sprites. Tạm dùng Text.");
+                GameObject titleObject = new GameObject("PauseTitleFallback", typeof(RectTransform), typeof(Text));
+                titleObject.transform.SetParent(pauseMenuRoot.transform, false);
+                RectTransform titleRt = titleObject.GetComponent<RectTransform>();
+                titleRt.anchorMin = new Vector2(0f, 1f);
+                titleRt.anchorMax = new Vector2(0f, 1f);
+                titleRt.pivot = new Vector2(0f, 1f);
+                titleRt.anchoredPosition = new Vector2(53f, -156f);
+                titleRt.sizeDelta = new Vector2(850f, 242f);
+                Text title = titleObject.GetComponent<Text>();
+                title.font = LoadPauseFont();
+                title.text = "TẠM DỪNG";
+                title.fontSize = 84;
+                title.fontStyle = FontStyle.Bold;
+                title.color = new Color(0.96f, 0.16f, 0.19f, 1f);
+                title.alignment = TextAnchor.MiddleLeft;
+                title.raycastTarget = false;
+            }
+
+            // Container khớp vị trí Main Menu (X=142, Y=-577).
+            // Pause có 4 lựa chọn sau khi chuyển Hướng dẫn vào Cài đặt.
+            GameObject menuContainer = new GameObject("PauseMenuContainer", typeof(RectTransform), typeof(VerticalLayoutGroup));
+            menuContainer.transform.SetParent(pauseMenuRoot.transform, false);
+            RectTransform menuRt = menuContainer.GetComponent<RectTransform>();
+            menuRt.anchorMin = new Vector2(0f, 1f);
+            menuRt.anchorMax = new Vector2(0f, 1f);
+            menuRt.pivot = new Vector2(0f, 1f);
+            menuRt.anchoredPosition = new Vector2(142f, -425f);
+            menuRt.sizeDelta = new Vector2(500f, 325f);
+
+            VerticalLayoutGroup layout = menuContainer.GetComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(0, 0, 0, 0);
+            layout.spacing = 15f;
+            layout.childAlignment = TextAnchor.UpperLeft;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = false;
+            layout.childForceExpandHeight = false;
+
+            firstPauseMenuButton = CreatePauseMenuItem(
+                menuContainer.transform, "Tiếp tục (ESC)", new Vector2(500f, 70f),
+                () => GameFlowManager.Instance.ResumeGame(), true);
+
+            CreatePauseMenuItem(
+                menuContainer.transform, "Game mới", new Vector2(500f, 70f), OpenNewGameConfirmPopup);
+
+            CreatePauseMenuItem(
+                menuContainer.transform, "Cài đặt", new Vector2(500f, 70f),
+                () => GameFlowManager.Instance.OpenSettings());
+
+            CreatePauseMenuItem(
+                menuContainer.transform, "Thoát", new Vector2(500f, 70f), OpenExitConfirmPopup);
+
+            BuildNewGameConfirmPopup();
+            BuildExitConfirmPopup();
             pauseMenuRoot.SetActive(false);
+        }
+
+        private Texture2D CreatePauseGradientTexture()
+        {
+            if (pauseGradientTexture != null) return pauseGradientTexture;
+
+            const int width = 256;
+            pauseGradientTexture = new Texture2D(width, 1, TextureFormat.RGBA32, false);
+            pauseGradientTexture.name = "PauseMenuHorizontalGradient";
+            pauseGradientTexture.wrapMode = TextureWrapMode.Clamp;
+            pauseGradientTexture.filterMode = FilterMode.Bilinear;
+
+            Color left = new Color(0.005f, 0.008f, 0.01f, 0.94f);
+            Color right = new Color(0.78f, 0.79f, 0.80f, 0.58f);
+            for (int x = 0; x < width; x++)
+            {
+                float t = x / (float)(width - 1);
+                // Chuyển sắc mượt, hơi giữ vùng tối lâu hơn ở nửa trái.
+                t = Mathf.SmoothStep(0f, 1f, t);
+                pauseGradientTexture.SetPixel(x, 0, Color.Lerp(left, right, t));
+            }
+
+            pauseGradientTexture.Apply();
+            return pauseGradientTexture;
+        }
+
+        private Sprite CreatePauseHoverSprite()
+        {
+            if (pauseHoverSprite != null) return pauseHoverSprite;
+
+            // Ưu tiên lấy Sprite trực tiếp từ Assets/evo-dna/UI/Sprites.
+            pauseHoverSprite = LoadPauseSprite("hover button");
+            if (pauseHoverSprite != null) return pauseHoverSprite;
+
+            // Fallback nếu asset chưa được tìm thấy.
+            const int width = 128;
+            const int height = 64;
+            const float radius = 30f;
+            pauseHoverTexture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            pauseHoverTexture.name = "PauseMenuHoverFallback";
+            pauseHoverTexture.wrapMode = TextureWrapMode.Clamp;
+            pauseHoverTexture.filterMode = FilterMode.Bilinear;
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    bool inside = true;
+                    if (x > width - radius)
+                    {
+                        float cy = y < radius ? radius : (y >= height - radius ? height - radius - 1 : y);
+                        float dx = x - (width - radius);
+                        float dy = y - cy;
+                        inside = dx * dx + dy * dy <= radius * radius;
+                    }
+                    pauseHoverTexture.SetPixel(x, y, inside ? Color.white : new Color(1f, 1f, 1f, 0f));
+                }
+            }
+            pauseHoverTexture.Apply();
+            pauseHoverSprite = Sprite.Create(pauseHoverTexture, new Rect(0, 0, width, height),
+                new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect,
+                new Vector4(12f, 12f, 30f, 30f));
+            return pauseHoverSprite;
+        }
+
+        private Sprite LoadPauseSprite(string namePart)
+        {
+#if UNITY_EDITOR
+            const string spriteFolder = "Assets/evo-dna/UI/Sprites";
+            string[] guids = AssetDatabase.FindAssets("t:Sprite", new[] { spriteFolder });
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(guids[i]);
+                Sprite sprite = AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+                if (sprite != null && sprite.name.IndexOf(namePart, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return sprite;
+            }
+#endif
+            // Bản build: nếu muốn dùng asset, đặt bản sao trong Assets/Resources/PauseUI.
+            Sprite[] resourcesSprites = Resources.LoadAll<Sprite>("PauseUI");
+            for (int i = 0; i < resourcesSprites.Length; i++)
+            {
+                if (resourcesSprites[i] != null && resourcesSprites[i].name.IndexOf(namePart, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return resourcesSprites[i];
+            }
+            return null;
+        }
+
+        private Font LoadPauseFont()
+        {
+#if UNITY_EDITOR
+            const string fontFolder = "Assets/evo-dna/UI/Fonts";
+            string[] guids = AssetDatabase.FindAssets("Chakra t:Font", new[] { fontFolder });
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(guids[i]);
+                Font font = AssetDatabase.LoadAssetAtPath<Font>(assetPath);
+                if (font != null && assetPath.IndexOf("chakra", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return font;
+            }
+#endif
+            Font resourceFont = Resources.Load<Font>("PauseUI/Chakra_Petch");
+            return resourceFont != null ? resourceFont : defaultFont;
+        }
+
+        private GameObject CreatePauseMenuItem(Transform parent, string label, Vector2 size, Action onClick, bool showEscHint = false)
+        {
+            GameObject item = new GameObject("PauseItem_" + label,
+                typeof(RectTransform), typeof(Image), typeof(Button),
+                typeof(LayoutElement), typeof(PauseMenuHoverEffect));
+            item.transform.SetParent(parent, false);
+
+            RectTransform rt = item.GetComponent<RectTransform>();
+            rt.sizeDelta = size;
+
+            LayoutElement layoutElement = item.GetComponent<LayoutElement>();
+            layoutElement.minWidth = size.x;
+            layoutElement.preferredWidth = size.x;
+            layoutElement.minHeight = size.y;
+            layoutElement.preferredHeight = size.y;
+            layoutElement.flexibleWidth = 0f;
+            layoutElement.flexibleHeight = 0f;
+
+            Image background = item.GetComponent<Image>();
+            background.sprite = CreatePauseHoverSprite();
+            background.type = Image.Type.Sliced;
+            background.color = new Color(0.62f, 0.91f, 0.86f, 0f);
+            background.raycastTarget = true;
+
+            Button button = item.GetComponent<Button>();
+            button.transition = Selectable.Transition.None;
+            button.targetGraphic = background;
+            button.navigation = new Navigation { mode = Navigation.Mode.Automatic };
+            button.onClick.AddListener(() => onClick?.Invoke());
+
+            GameObject accent = new GameObject("HoverAccent", typeof(RectTransform), typeof(Image));
+            accent.transform.SetParent(item.transform, false);
+            RectTransform accentRt = accent.GetComponent<RectTransform>();
+            accentRt.anchorMin = new Vector2(0f, 0f);
+            accentRt.anchorMax = new Vector2(0f, 1f);
+            accentRt.pivot = new Vector2(0f, 0.5f);
+            accentRt.anchoredPosition = Vector2.zero;
+            accentRt.sizeDelta = new Vector2(6f, 0f);
+            Image accentImage = accent.GetComponent<Image>();
+            accentImage.color = new Color(0.72f, 0.98f, 0.92f, 0f);
+            accentImage.raycastTarget = false;
+
+            Text labelText = CreateText("Label", item.transform,
+                label,
+                50, Color.white, TextAnchor.MiddleLeft);
+            Font pauseFont = LoadPauseFont();
+            if (pauseFont != null) labelText.font = pauseFont;
+
+            RectTransform labelRt = labelText.GetComponent<RectTransform>();
+            labelRt.offsetMin = new Vector2(10f, 0f);
+            labelRt.offsetMax = new Vector2(-12f, 0f);
+            labelText.fontSize = 50;
+            labelText.fontStyle = FontStyle.Normal;
+            labelText.raycastTarget = false;
+
+            // Chỉ nút Tiếp tục (ESC) có màu chữ trạng thái bình thường #7CE6D6.
+            // Màu và hiệu ứng hover vẫn được giữ nguyên như thiết kế hiện tại.
+            Color normalLabelColor = showEscHint
+                ? new Color(124f / 255f, 230f / 255f, 214f / 255f, 1f)
+                : Color.white;
+
+            item.GetComponent<PauseMenuHoverEffect>().Initialize(
+                background, accentImage, labelText,
+                new Color(0.62f, 0.91f, 0.86f, 0f),
+                new Color(0.62f, 0.91f, 0.86f, 1f),
+                normalLabelColor);
+
+            return item;
+        }
+
+        // Popup xác nhận khi người chơi chọn "Game mới" trong Pause Menu.
+        // Tạo popup xác nhận từ Prefab dùng chung, không dựng UI bằng code.
+        private GameObject CreateConfirmationPopup(
+            string popupName,
+            string title,
+            string message,
+            string cancelLabel,
+            string confirmLabel,
+            Action onCancel,
+            Action onConfirm)
+        {
+            if (popupTemplatePrefab == null)
+            {
+                Debug.LogError(
+                    "[GameHUDManager] Chưa gán Popup_Template vào trường Popup Template Prefab.",
+                    this);
+                return null;
+            }
+
+            GameObject popup = Instantiate(popupTemplatePrefab, transform, false);
+            popup.name = popupName;
+
+            RectTransform popupRect = popup.GetComponent<RectTransform>();
+            if (popupRect != null)
+            {
+                popupRect.anchorMin = Vector2.zero;
+                popupRect.anchorMax = Vector2.one;
+                popupRect.offsetMin = Vector2.zero;
+                popupRect.offsetMax = Vector2.zero;
+                popupRect.localScale = Vector3.one;
+            }
+
+            PopupUI popupUI = popup.GetComponent<PopupUI>();
+            if (popupUI == null)
+            {
+                Debug.LogError(
+                    $"[GameHUDManager] Prefab {popupTemplatePrefab.name} không có component PopupUI.",
+                    popup);
+                Destroy(popup);
+                return null;
+            }
+
+            popupUI.Show(
+                title,
+                message,
+                cancelLabel,
+                confirmLabel,
+                onCancel,
+                onConfirm);
+
+            popup.transform.SetAsLastSibling();
+            popup.SetActive(false);
+            return popup;
+        }
+
+        // Popup xác nhận khi người chơi chọn "Game mới" trong Pause Menu.
+        private void BuildNewGameConfirmPopup()
+        {
+            if (newGameConfirmPopupRoot != null) return;
+
+            newGameConfirmPopupRoot = CreateConfirmationPopup(
+                "NewGameConfirmPopup",
+                "XÁC NHẬN CHƠI GAME MỚI?",
+                "Tiến trình của bạn sẽ không được lưu và chơi lại từ đầu",
+                "HỦY",
+                "XÁC NHẬN",
+                CancelNewGame,
+                ConfirmNewGame);
+        }
+
+        // Popup xác nhận khôi phục toàn bộ cài đặt về giá trị mặc định.
+        // Popup được tạo trên HUD Canvas (sortingOrder cao) nên hiển thị phía trên SettingsCanvas.
+        // Tạo popup Reset Settings bằng Prefab dùng chung.
+        // Gán Popup_Template vào trường Popup Template Prefab trên Inspector.
+        // Popup xác nhận khôi phục toàn bộ cài đặt về giá trị mặc định.
+        private void BuildResetSettingsConfirmPopup()
+        {
+            if (resetSettingsConfirmPopupRoot != null) return;
+
+            resetSettingsConfirmPopupRoot = CreateConfirmationPopup(
+                "ResetSettingsConfirmPopup",
+                "XÁC NHẬN KHÔI PHỤC MẶC ĐỊNH?",
+                "",
+                "HỦY",
+                "XÁC NHẬN",
+                CancelResetSettings,
+                ConfirmResetSettings);
+        }
+
+        private void BindSceneSettingsActionButtons()
+        {
+            if (sceneSettingsCanvas == null)
+                sceneSettingsCanvas = FindSceneSettingsCanvas();
+
+            if (sceneSettingsCanvas == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy SettingsCanvas để bind nút Apply/Reset.", this);
+                return;
+            }
+
+            Button[] buttons = sceneSettingsCanvas.GetComponentsInChildren<Button>(true);
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Button button = buttons[i];
+                if (button == null) continue;
+
+                string objectName = button.gameObject.name ?? string.Empty;
+
+                if (string.Equals(objectName, "Button_ResetDefaults", StringComparison.OrdinalIgnoreCase))
+                {
+                    button.onClick.RemoveListener(OpenResetSettingsConfirmPopup);
+                    button.onClick.AddListener(OpenResetSettingsConfirmPopup);
+                    Debug.Log("[GameHUDManager] Bound Reset Defaults button.", button);
+                }
+                else if (string.Equals(objectName, "Button_Apply", StringComparison.OrdinalIgnoreCase))
+                {
+                    button.onClick.RemoveListener(ApplySceneSettingsAndClose);
+                    button.onClick.AddListener(ApplySceneSettingsAndClose);
+                    Debug.Log("[GameHUDManager] Bound Apply button.", button);
+                }
+            }
+        }
+
+        private void OpenResetSettingsConfirmPopup()
+        {
+            if (resetSettingsConfirmPopupRoot == null)
+                BuildResetSettingsConfirmPopup();
+
+            if (resetSettingsConfirmPopupRoot == null) return;
+
+            resetSettingsConfirmPopupRoot.transform.SetAsLastSibling();
+            resetSettingsConfirmPopupRoot.SetActive(true);
+
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(null);
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        public bool TryCloseResetSettingsPopup()
+        {
+            if (resetSettingsConfirmPopupRoot == null || !resetSettingsConfirmPopupRoot.activeSelf)
+                return false;
+
+            resetSettingsConfirmPopupRoot.SetActive(false);
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(null);
+            return true;
+        }
+
+        private void CancelResetSettings()
+        {
+            if (resetSettingsConfirmPopupRoot != null)
+                resetSettingsConfirmPopupRoot.SetActive(false);
+
+            // Không thay đổi thông số; giữ nguyên trang Settings đang mở.
+            if (sceneSettingsCanvas != null)
+                sceneSettingsCanvas.SetActive(true);
+
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(null);
+        }
+
+        private void ConfirmResetSettings()
+        {
+            if (resetSettingsConfirmPopupRoot != null)
+                resetSettingsConfirmPopupRoot.SetActive(false);
+
+            GameFlowManager flow = GameFlowManager.Instance;
+            if (flow == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy GameFlowManager để reset Settings.", this);
+                return;
+            }
+
+            flow.ResetSettingsToDefault();
+            RefreshSceneSettingsControllers();
+
+            Debug.Log("[GameHUDManager] Đã xác nhận khôi phục toàn bộ cài đặt mặc định.", this);
+        }
+
+        private void ApplySceneSettingsAndClose()
+        {
+            GameFlowManager flow = GameFlowManager.Instance;
+            if (flow == null) return;
+
+            // Lưu và áp dụng thiết lập nhưng KHÔNG đóng Settings.
+            // ApplyAndCloseSettings trong GameFlowManager phải chỉ lưu/áp dụng,
+            // không được gọi CloseSettings().
+            flow.ApplyAndCloseSettings();
+
+            RefreshSettingsPanel(flow);
+            RefreshSceneSettingsControllers();
+            ShowApplySettingsSuccessPopup();
+        }
+
+        // Tạo thông báo thành công bằng chính Popup_Template đang dùng cho Reset.
+        private void BuildApplySettingsSuccessPopup()
+        {
+            if (applySettingsSuccessPopupRoot != null) return;
+
+            if (popupTemplatePrefab == null)
+            {
+                Debug.LogError(
+                    "[GameHUDManager] Chưa gán Popup_Template vào trường Popup Template Prefab.",
+                    this);
+                return;
+            }
+
+            applySettingsSuccessPopupRoot =
+                Instantiate(popupTemplatePrefab, transform, false);
+
+            applySettingsSuccessPopupRoot.name = "ApplySettingsSuccessPopup";
+
+            RectTransform popupRect =
+                applySettingsSuccessPopupRoot.GetComponent<RectTransform>();
+
+            if (popupRect != null)
+            {
+                popupRect.anchorMin = Vector2.zero;
+                popupRect.anchorMax = Vector2.one;
+                popupRect.offsetMin = Vector2.zero;
+                popupRect.offsetMax = Vector2.zero;
+                popupRect.localScale = Vector3.one;
+            }
+
+            PopupUI popupUI =
+                applySettingsSuccessPopupRoot.GetComponent<PopupUI>();
+
+            if (popupUI == null)
+            {
+                Debug.LogError(
+                    "[GameHUDManager] Popup_Template không có component PopupUI.",
+                    applySettingsSuccessPopupRoot);
+
+                Destroy(applySettingsSuccessPopupRoot);
+                applySettingsSuccessPopupRoot = null;
+                return;
+            }
+
+            popupUI.ShowInfo(
+                "ĐÃ ÁP DỤNG THÀNH CÔNG!",
+                ""
+            );
+
+            applySettingsSuccessPopupRoot.transform.SetAsLastSibling();
+            applySettingsSuccessPopupRoot.SetActive(false);
+        }
+
+        private void ShowApplySettingsSuccessPopup()
+        {
+            if (applySettingsSuccessPopupRoot == null)
+                BuildApplySettingsSuccessPopup();
+
+            if (applySettingsSuccessPopupRoot == null) return;
+
+            applySettingsSuccessPopupRoot.transform.SetAsLastSibling();
+            applySettingsSuccessPopupRoot.SetActive(true);
+
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(null);
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        private void RefreshSceneSettingsControllers()
+        {
+            if (sceneSettingsCanvas == null)
+                sceneSettingsCanvas = FindSceneSettingsCanvas();
+
+            if (sceneSettingsCanvas == null) return;
+
+            sceneSettingsCanvas.BroadcastMessage("RefreshValue", SendMessageOptions.DontRequireReceiver);
+            sceneSettingsCanvas.BroadcastMessage("RefreshLabel", SendMessageOptions.DontRequireReceiver);
+            sceneSettingsCanvas.BroadcastMessage("RefreshBrightness", SendMessageOptions.DontRequireReceiver);
+            sceneSettingsCanvas.BroadcastMessage("RefreshUI", SendMessageOptions.DontRequireReceiver);
+
+            // Cập nhật ngay giao diện Page_Controls
+            sceneSettingsCanvas.BroadcastMessage("RefreshValues", SendMessageOptions.DontRequireReceiver);
+        }
+
+        private void CreateConfirmPopupButton(
+            Transform parent, string objectName, string label,
+            Vector2 position, Vector2 size, Color accentColor,
+            Color hoverColor, Action onClick)
+        {
+            GameObject buttonObject = new GameObject(
+                objectName, typeof(RectTransform), typeof(Image), typeof(Button));
+            buttonObject.transform.SetParent(parent, false);
+
+            RectTransform rt = buttonObject.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = position;
+            rt.sizeDelta = size;
+
+            Image background = buttonObject.GetComponent<Image>();
+            background.color = new Color(0.005f, 0.008f, 0.008f, 1f);
+            background.raycastTarget = true;
+
+            Outline outline = buttonObject.AddComponent<Outline>();
+            outline.effectColor = accentColor;
+            outline.effectDistance = new Vector2(2f, -2f);
+
+            Button button = buttonObject.GetComponent<Button>();
+            button.transition = Selectable.Transition.None;
+            button.onClick.AddListener(() => onClick?.Invoke());
+
+            Text buttonLabel = CreateText(
+                "Label", buttonObject.transform, label, 30,
+                accentColor, TextAnchor.MiddleCenter);
+            // Đồng bộ kiểu chữ của hai nút với Pause Menu.
+            buttonLabel.font = LoadPauseFont();
+            buttonLabel.fontStyle = FontStyle.Normal;
+            buttonLabel.resizeTextForBestFit = true;
+            buttonLabel.resizeTextMinSize = 24;
+            buttonLabel.resizeTextMaxSize = 30;
+            buttonLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
+            buttonLabel.verticalOverflow = VerticalWrapMode.Truncate;
+
+            ConfirmPopupButtonHover hover =
+                buttonObject.AddComponent<ConfirmPopupButtonHover>();
+            hover.Initialize(background, outline, buttonLabel,
+                accentColor, hoverColor);
+        }
+
+        private void OpenNewGameConfirmPopup()
+        {
+            if (newGameConfirmPopupRoot == null) return;
+
+            newGameConfirmPopupRoot.transform.SetAsLastSibling();
+            newGameConfirmPopupRoot.SetActive(true);
+
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(null);
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        private void CancelNewGame()
+        {
+            if (newGameConfirmPopupRoot != null)
+                newGameConfirmPopupRoot.SetActive(false);
+
+            // Pause Menu vẫn giữ nguyên phía sau Popup.
+            if (pauseMenuRoot != null)
+                pauseMenuRoot.SetActive(true);
+
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(firstPauseMenuButton);
+        }
+
+        private void ConfirmNewGame()
+        {
+            if (newGameConfirmPopupRoot != null)
+                newGameConfirmPopupRoot.SetActive(false);
+
+            Time.timeScale = 1f;
+            GameFlowManager.Instance.ReturnToMainMenu();
+        }
+
+        private void RestartCurrentScene()
+        {
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        }
+
+
+        // Popup xác nhận khi người chơi chọn "Thoát" trong Pause Menu.
+        // Popup xác nhận khi người chơi chọn "Thoát" trong Pause Menu.
+        private void BuildExitConfirmPopup()
+        {
+            if (exitConfirmPopupRoot != null) return;
+
+            exitConfirmPopupRoot = CreateConfirmationPopup(
+                "ExitConfirmPopup",
+                "XÁC NHẬN MUỐN THOÁT TRÒ CHƠI?",
+                "",
+                "HỦY",
+                "XÁC NHẬN",
+                CancelExit,
+                ConfirmExit);
+        }
+
+        private void OpenExitConfirmPopup()
+        {
+            if (exitConfirmPopupRoot == null)
+            {
+                BuildExitConfirmPopup();
+                if (exitConfirmPopupRoot == null) return;
+            }
+
+            // Ghi nhớ Popup được mở từ Pause Menu hay Main Menu.
+            exitPopupOpenedFromPauseMenu =
+                pauseMenuRoot != null && pauseMenuRoot.activeSelf;
+
+            exitConfirmPopupRoot.transform.SetAsLastSibling();
+            exitConfirmPopupRoot.SetActive(true);
+
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(null);
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        private void CancelExit()
+        {
+            if (exitConfirmPopupRoot != null)
+                exitConfirmPopupRoot.SetActive(false);
+
+            // Chỉ bật lại Pause Menu nếu Popup được mở từ Pause Menu.
+            // Nếu mở từ Main Menu, giữ nguyên Main Menu và không bật Pause Menu.
+            if (pauseMenuRoot != null)
+                pauseMenuRoot.SetActive(exitPopupOpenedFromPauseMenu);
+
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.SetSelectedGameObject(
+                    exitPopupOpenedFromPauseMenu ? firstPauseMenuButton : null);
+            }
+
+            // Đưa trạng thái về mặc định để tránh ảnh hưởng lần mở Popup tiếp theo.
+            exitPopupOpenedFromPauseMenu = false;
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        private void ConfirmExit()
+        {
+            if (exitConfirmPopupRoot != null)
+                exitConfirmPopupRoot.SetActive(false);
+
+            exitPopupOpenedFromPauseMenu = false;
+            QuitGame();
+        }
+
+        private void QuitGame()
+        {
+            Time.timeScale = 1f;
+            Application.Quit();
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#endif
         }
 
         private void BuildSettingsScreen()
         {
-            settingsRoot = CreateFullScreenOverlay("SettingsScreen", new Color(0.02f, 0.03f, 0.06f, 0.88f));
+            // Background Settings dùng ảnh PNG riêng, không còn phụ thuộc background của trang trước.
+            settingsRoot = CreateFullScreenOverlay("SettingsScreen", Color.white);
+            RectTransform settingsRootRect = settingsRoot.GetComponent<RectTransform>();
+            settingsRootRect.anchorMin = Vector2.zero;
+            settingsRootRect.anchorMax = Vector2.one;
+            settingsRootRect.offsetMin = Vector2.zero;
+            settingsRootRect.offsetMax = Vector2.zero;
+            settingsRoot.transform.SetAsLastSibling();
 
-            GameObject card = CreatePanel("SettingsCard", settingsRoot.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620f, 520f), new Color(0.06f, 0.09f, 0.14f, 0.98f));
-            AddPanelOutline(card, new Color(0.18f, 0.48f, 0.58f, 0.85f), 2f);
-            CreateTextAt(card.transform, "SettingsTitle", "CÀI ĐẶT HỆ THỐNG", 26, new Color(0.32f, 0.90f, 0.96f, 1f), new Vector2(0f, 212f), new Vector2(560f, 42f));
+            Image rootImage = settingsRoot.GetComponent<Image>();
+            Sprite settingsBackground = LoadPauseSprite("Settings_Background");
+            if (settingsBackground != null)
+            {
+                rootImage.sprite = settingsBackground;
+                rootImage.type = Image.Type.Simple;
+                rootImage.preserveAspect = false;
+                rootImage.color = Color.white;
+            }
+            else
+            {
+                Debug.LogError("[EVO-DNA] Không tìm thấy Settings_Background.png trong Assets/evo-dna/UI/Sprites.");
+                rootImage.color = Color.black;
+            }
+            rootImage.raycastTarget = true;
 
-            settingsVolumeText = CreateSettingStepperRow(card.transform, "Âm lượng tổng (Master Volume)", 132f,
-                () => GameFlowManager.Instance.AdjustMasterVolume(-0.1f),
-                () => GameFlowManager.Instance.AdjustMasterVolume(0.1f));
+            // Logo góc phải.
+            Sprite logo = LoadPauseSprite("Tên game");
+            if (logo != null)
+            {
+                GameObject logoObj = new GameObject("SettingsLogo", typeof(RectTransform), typeof(Image));
+                logoObj.transform.SetParent(settingsRoot.transform, false);
+                RectTransform lrt = logoObj.GetComponent<RectTransform>();
+                lrt.anchorMin = new Vector2(1f, 1f);
+                lrt.anchorMax = new Vector2(1f, 1f);
+                lrt.pivot = new Vector2(1f, 1f);
+                lrt.anchoredPosition = new Vector2(-55f, -28f);
+                lrt.sizeDelta = new Vector2(310f, 100f);
+                Image li = logoObj.GetComponent<Image>();
+                li.sprite = logo; li.preserveAspect = true; li.raycastTarget = false;
+            }
 
-            settingsSensText = CreateSettingStepperRow(card.transform, "Độ nhạy chuột (Mouse Sensitivity)", 72f,
-                () => GameFlowManager.Instance.AdjustMouseSensitivity(-0.03f),
-                () => GameFlowManager.Instance.AdjustMouseSensitivity(0.03f));
+            // Nút quay lại góc trái trên: icon và label có RectTransform riêng.
+            GameObject back = new GameObject("SettingsBackButton", typeof(RectTransform), typeof(Button));
+            back.transform.SetParent(settingsRoot.transform, false);
+            RectTransform brt = back.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 1f);
+            brt.anchorMax = new Vector2(0f, 1f);
+            brt.pivot = new Vector2(0f, 1f);
+            brt.anchoredPosition = new Vector2(55f, -48f);
+            brt.sizeDelta = new Vector2(390f, 95f);
+            Button backButton = back.GetComponent<Button>();
+            backButton.transition = Selectable.Transition.None;
+            backButton.onClick.AddListener(() => GameFlowManager.Instance.CloseSettings());
 
-            settingsInvertText = CreateSettingToggleRow(card.transform, "Đảo ngược trục Y chuột", 12f,
-                () => GameFlowManager.Instance.ToggleInvertY());
+            GameObject backIcon = new GameObject("BackIcon", typeof(RectTransform), typeof(Image));
+            backIcon.transform.SetParent(back.transform, false);
+            RectTransform birt = backIcon.GetComponent<RectTransform>();
+            birt.anchorMin = new Vector2(0f, 0.5f);
+            birt.anchorMax = new Vector2(0f, 0.5f);
+            birt.pivot = new Vector2(0f, 0.5f);
+            birt.anchoredPosition = Vector2.zero;
+            birt.sizeDelta = new Vector2(70f, 70f);
+            Image backIconImage = backIcon.GetComponent<Image>();
+            backIconImage.sprite = LoadPauseSprite("icon back");
+            backIconImage.preserveAspect = true;
+            backIconImage.raycastTarget = false;
 
-            settingsQualityText = CreateSettingToggleRow(card.transform, "Chất lượng đồ họa (Quality)", -48f,
-                () => GameFlowManager.Instance.CycleQualityPreset());
+            Text backLabel = CreateTextAt(back.transform, "BackLabel", "Quay lại [B]", 29,
+                Color.white, new Vector2(220f, 0f), new Vector2(270f, 70f));
+            RectTransform backLabelRect = backLabel.GetComponent<RectTransform>();
+            backLabelRect.anchorMin = new Vector2(0f, 0.5f);
+            backLabelRect.anchorMax = new Vector2(0f, 0.5f);
+            backLabelRect.pivot = new Vector2(0f, 0.5f);
+            backLabelRect.anchoredPosition = new Vector2(88f, 0f);
+            backLabelRect.sizeDelta = new Vector2(280f, 70f);
+            backLabel.alignment = TextAnchor.MiddleLeft;
+            backLabel.font = LoadPauseFont();
+            backLabel.fontStyle = FontStyle.Normal;
 
-            settingsVSyncText = CreateSettingToggleRow(card.transform, "Đồng bộ khung hình (V-Sync)", -108f,
-                () => GameFlowManager.Instance.ToggleVSync());
+            // Khung nội dung bên phải dùng Rectangle 10.
+            GameObject frame = new GameObject("SettingsContentFrame", typeof(RectTransform), typeof(Image));
+            frame.transform.SetParent(settingsRoot.transform, false);
+            RectTransform frt = frame.GetComponent<RectTransform>();
+            frt.anchorMin = new Vector2(1f, 0.5f);
+            frt.anchorMax = new Vector2(1f, 0.5f);
+            frt.pivot = new Vector2(1f, 0.5f);
+            frt.anchoredPosition = new Vector2(-70f, -5f);
+            frt.sizeDelta = new Vector2(1290f, 670f);
+            Image frameImage = frame.GetComponent<Image>();
+            frameImage.sprite = LoadPauseSprite("Rectangle 10");
+            frameImage.type = Image.Type.Simple;
+            frameImage.preserveAspect = false;
+            frameImage.color = Color.white;
+            frameImage.raycastTarget = false;
 
-            CreateButton(card.transform, "KHÔI PHỤC MẶC ĐỊNH", new Vector2(-135f, -196f), new Vector2(240f, 46f), () => GameFlowManager.Instance.ResetSettingsToDefault(), new Color(0.42f, 0.30f, 0.12f, 1f));
-            CreateButton(card.transform, "LƯU & QUAY LẠI [Esc]", new Vector2(135f, -196f), new Vector2(240f, 46f), () => GameFlowManager.Instance.CloseSettings(), new Color(0.14f, 0.48f, 0.34f, 1f));
+            // Menu trái.
+            string[] categories = { "Màn hình & Hiển thị", "Đồ họa", "Âm thanh", "Điều khiển" };
+            float[] ys = { 292f, 192f, 92f, -8f };
+            for (int i = 0; i < categories.Length; i++)
+            {
+                int page = i;
+                GameObject cat = CreatePanel("SettingsCategory_" + i, settingsRoot.transform,
+                    new Vector2(0f, 0.5f), new Vector2(270f, ys[i] - 5f), new Vector2(455f, 68f),
+                    new Color(0f, 0f, 0f, 0.92f));
+                Button cb = cat.AddComponent<Button>();
+                cb.transition = Selectable.Transition.None;
+                Text ct = CreateText("CategoryLabel", cat.transform, categories[i], 27,
+                    new Color(0.48f, 0.91f, 0.84f, 1f), TextAnchor.MiddleLeft);
+                RectTransform crt = ct.GetComponent<RectTransform>();
+                crt.offsetMin = new Vector2(20f, 0f); crt.offsetMax = new Vector2(-8f, 0f);
+                ct.font = LoadPauseFont();
+                AddSettingsHover(cat, ct, page);
+                cb.onClick.AddListener(() => SelectSettingsPage(page));
+                settingsCategoryButtons.Add(cat);
+            }
 
+            // Hai nút dưới cùng.
+            CreateSettingsActionButton(settingsRoot.transform, "[R] Khôi phục mặc định",
+                new Vector2(-535f, 30f), new Vector2(380f, 76f),
+                () => { GameFlowManager.Instance.ResetSettingsToDefault(); RefreshSettingsPanel(GameFlowManager.Instance); },
+                false);
+            CreateSettingsActionButton(settingsRoot.transform, "[ENTER] Áp dụng",
+                new Vector2(-185f, 30f), new Vector2(280f, 76f),
+                () => GameFlowManager.Instance.ApplyAndCloseSettings(), false);
+
+            // Trang con đặt bên trong vùng khung, không tạo panel đục mới.
+            BuildSettingsPages(frame.transform);
+            SelectSettingsPage(0);
             settingsRoot.SetActive(false);
+        }
+
+        private void BuildSettingsPages(Transform parent)
+        {
+            // Nội dung nằm trong phần lòng khung; kích thước tham chiếu theo 1920x1080.
+            BuildDisplaySettingsPage(parent);
+            BuildGraphicsSettingsPage(parent);
+            BuildAudioSettingsPage(parent);
+        }
+
+        private GameObject CreateSettingsPage(Transform parent, string name, string title)
+        {
+            GameObject page = new GameObject(name, typeof(RectTransform));
+            page.transform.SetParent(parent, false);
+            RectTransform rt = page.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0f); rt.anchorMax = new Vector2(1f, 1f);
+            rt.offsetMin = new Vector2(42f, 42f); rt.offsetMax = new Vector2(-42f, -42f);
+            // Không tạo tiêu đề lớn trong panel: ảnh thiết kế chỉ có các dòng setting.
+            settingsPageRoots.Add(page);
+            return page;
+        }
+
+        private void BuildDisplaySettingsPage(Transform parent)
+        {
+            GameObject page = CreateSettingsPage(parent, "Page_Display", "MÀN HÌNH & HIỂN THỊ");
+            CreateSettingsStepper(page.transform, "Window Mode [Chế độ màn hình]", 250f,
+                () => GameFlowManager.Instance.CycleWindowMode(-1), () => GameFlowManager.Instance.CycleWindowMode(1),
+                () => GameFlowManager.Instance.WindowModeLabel);
+            CreateSettingsStepper(page.transform, "Resolution [Độ phân giải]", 175f,
+                () => GameFlowManager.Instance.CycleResolution(-1), () => GameFlowManager.Instance.CycleResolution(1),
+                () => GameFlowManager.Instance.ResolutionLabel);
+            CreateSettingsStepper(page.transform, "Vertical Sync [V-Sync]", 105f,
+                () => GameFlowManager.Instance.ToggleVSync(), () => GameFlowManager.Instance.ToggleVSync(),
+                () => GameFlowManager.Instance.VSyncEnabled ? "Bật (On)" : "Tắt (Off)");
+            CreateSettingsSlider(page.transform, "Brightness [Độ sáng]", 35f,
+                () => GameFlowManager.Instance.Brightness, v => GameFlowManager.Instance.SetBrightness(v), true);
+        }
+
+        private void BuildGraphicsSettingsPage(Transform parent)
+        {
+            GameObject page = CreateSettingsPage(parent, "Page_Graphics", "ĐỒ HỌA");
+            CreateSettingsStepper(page.transform, "Quality Preset [Chất lượng đồ họa tổng]", 250f,
+                () => GameFlowManager.Instance.CycleQualityPresetBy(-1), () => GameFlowManager.Instance.CycleQualityPresetBy(1),
+                () => GameFlowManager.Instance.QualityLabel);
+            CreateSettingsStepper(page.transform, "Shadow Quality [Chất lượng bóng đổ]", 180f,
+                () => GameFlowManager.Instance.CycleShadowQuality(-1), () => GameFlowManager.Instance.CycleShadowQuality(1),
+                () => GameFlowManager.Instance.ShadowQualityLabel);
+        }
+
+        private void BuildAudioSettingsPage(Transform parent)
+        {
+            GameObject page = CreateSettingsPage(parent, "Page_Audio", "ÂM THANH");
+            CreateSettingsSlider(page.transform, "Master Volume [Âm lượng tổng]", 250f,
+                () => GameFlowManager.Instance.MasterVolume, v => GameFlowManager.Instance.SetMasterVolume(v));
+            CreateSettingsSlider(page.transform, "SFX / Ambience Volume [Hiệu ứng & Môi trường]", 165f,
+                () => GameFlowManager.Instance.SfxVolume, v => GameFlowManager.Instance.SetSfxVolume(v));
+            CreateSettingsSlider(page.transform, "Music Volume [Nhạc nền]", 80f,
+                () => GameFlowManager.Instance.MusicVolume, v => GameFlowManager.Instance.SetMusicVolume(v));
+            CreateSettingsSlider(page.transform, "Dialogue / Voice Volume [Giọng nói / Băng ghi âm]", -5f,
+                () => GameFlowManager.Instance.DialogueVolume, v => GameFlowManager.Instance.SetDialogueVolume(v));
+        }
+
+        // Page_Controls được dựng thủ công trong SettingsCanvas của Scene.
+        // Không tạo lại các thành phần Control Layout bằng code để tránh trùng UI.
+
+        private void CreateSettingsStepper(Transform parent, string label, float y,
+            Action previous, Action next, Func<string> getValue)
+        {
+            Text lbl = CreateTextAt(parent, "SettingLabel", label, 27, new Color(0.83f, 0.85f, 0.85f, 1f),
+                new Vector2(-285f, y), new Vector2(650f, 58f));
+            lbl.alignment = TextAnchor.MiddleLeft; lbl.font = LoadPauseFont(); lbl.fontStyle = FontStyle.Normal;
+            Text value = CreateTextAt(parent, "SettingValue", getValue(), 27, Color.white,
+                new Vector2(455f, y), new Vector2(250f, 58f));
+            value.font = LoadPauseFont();
+            CreateSettingsArrow(parent, "◀", new Vector2(300f, y), previous);
+            CreateSettingsArrow(parent, "▶", new Vector2(610f, y), next);
+            settingsDynamicLabels.Add(new SettingsDynamicLabel { text = value, getter = getValue });
+        }
+
+
+        private void CreateSettingsArrow(Transform parent, string label, Vector2 pos, Action action)
+        {
+            GameObject obj = CreatePanel("SettingsArrow_" + label, parent, new Vector2(0.5f, 0.5f), pos,
+                new Vector2(58f, 54f), new Color(0f, 0f, 0f, 0f));
+            Button b = obj.AddComponent<Button>(); b.transition = Selectable.Transition.None;
+            b.onClick.AddListener(() => action?.Invoke());
+            Text t = CreateText("Arrow", obj.transform, label, 28, Color.white, TextAnchor.MiddleCenter);
+            t.font = LoadPauseFont();
+        }
+
+        private void CreateSettingsSlider(Transform parent, string label, float y, Func<float> getter,
+            Action<float> setter, bool brightness = false)
+        {
+            Text lbl = CreateTextAt(parent, "SettingLabel", label, 27,
+                new Color(0.83f, 0.85f, 0.85f, 1f), new Vector2(-300f, y), new Vector2(650f, 62f));
+            lbl.alignment = TextAnchor.MiddleLeft; lbl.font = LoadPauseFont(); lbl.fontStyle = FontStyle.Normal;
+
+            GameObject sliderObj = new GameObject("SettingSlider", typeof(RectTransform), typeof(Slider), typeof(Image));
+            sliderObj.transform.SetParent(parent, false);
+            RectTransform srt = sliderObj.GetComponent<RectTransform>();
+            srt.anchorMin = new Vector2(0.5f, 0.5f); srt.anchorMax = new Vector2(0.5f, 0.5f);
+            srt.anchoredPosition = new Vector2(300f, y); srt.sizeDelta = new Vector2(390f, 28f);
+            sliderObj.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+            Slider slider = sliderObj.GetComponent<Slider>();
+            slider.minValue = 0f; slider.maxValue = 1f; slider.value = getter();
+            GameObject track = CreatePanel("Track", sliderObj.transform, new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(360f, 4f), new Color(0.75f, 0.78f, 0.78f, 1f));
+            GameObject fill = CreatePanel("Fill", track.transform, new Vector2(0f, 0.5f), Vector2.zero,
+                new Vector2(180f, 4f), new Color(0.48f, 0.91f, 0.84f, 1f));
+            GameObject handle = CreatePanel("Handle", sliderObj.transform, new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(18f, 18f), new Color(0.48f, 0.91f, 0.84f, 1f));
+            slider.targetGraphic = handle.GetComponent<Image>();
+            slider.fillRect = fill.GetComponent<RectTransform>();
+            slider.handleRect = handle.GetComponent<RectTransform>();
+            slider.direction = Slider.Direction.LeftToRight;
+            Text percent = CreateTextAt(parent, "SettingPercent", Mathf.RoundToInt(getter() * 100f) + " %", 21,
+                Color.white, new Vector2(555f, y), new Vector2(100f, 48f));
+            percent.font = LoadPauseFont();
+            slider.onValueChanged.AddListener(v => { setter(v); percent.text = Mathf.RoundToInt(v * 100f) + " %"; });
+            settingsSliders.Add(slider);
+            settingsSliderGetters.Add(getter);
+            if (brightness) settingsBrightnessOverlay = GetOrCreateBrightnessOverlay();
+        }
+
+        private Image GetOrCreateBrightnessOverlay()
+        {
+            if (settingsBrightnessOverlay != null) return settingsBrightnessOverlay;
+            GameObject go = new GameObject("SettingsBrightnessOverlay", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(settingsRoot.transform, false);
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+            go.transform.SetAsFirstSibling();
+            Image img = go.GetComponent<Image>(); img.color = new Color(0f, 0f, 0f, 0f); img.raycastTarget = false;
+            settingsBrightnessOverlay = img;
+            return img;
+        }
+
+        private void CreateSettingsActionButton(Transform parent, string label, Vector2 pos, Vector2 size, Action action, bool red)
+        {
+            GameObject obj = CreatePanel("SettingsAction_" + label, parent, new Vector2(1f, 0f), pos, size,
+                new Color(0.34f, 0.34f, 0.34f, 0.92f));
+            Button b = obj.AddComponent<Button>(); b.transition = Selectable.Transition.None;
+            b.onClick.AddListener(() => action?.Invoke());
+            Text t = CreateText("Label", obj.transform, label, 22, Color.white, TextAnchor.MiddleCenter);
+            t.font = LoadPauseFont();
+            EventTrigger trigger = obj.AddComponent<EventTrigger>();
+            trigger.triggers = new List<EventTrigger.Entry>();
+            EventTrigger.Entry enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            enter.callback.AddListener(_ => { obj.GetComponent<Image>().color = new Color(0.92f, 0.12f, 0.14f, 1f); t.color = Color.black; });
+            trigger.triggers.Add(enter);
+            EventTrigger.Entry exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+            exit.callback.AddListener(_ => { obj.GetComponent<Image>().color = new Color(0.34f, 0.34f, 0.34f, 0.92f); t.color = Color.white; });
+            trigger.triggers.Add(exit);
+        }
+
+        private void AddSettingsHover(GameObject obj, Text text, int page)
+        {
+            EventTrigger trigger = obj.GetComponent<EventTrigger>();
+            if (trigger == null) trigger = obj.AddComponent<EventTrigger>();
+            trigger.triggers ??= new List<EventTrigger.Entry>();
+            EventTrigger.Entry enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            enter.callback.AddListener(_ =>
+            {
+                if (page >= 0 && activeSettingsPage == page) return;
+                Image categoryImage = obj.GetComponent<Image>();
+                Sprite activeSprite = LoadPauseSprite("hover button");
+                if (activeSprite != null)
+                {
+                    categoryImage.sprite = activeSprite;
+                    categoryImage.color = Color.white;
+                }
+                else
+                {
+                    categoryImage.color = new Color(0.48f, 0.91f, 0.84f, 1f);
+                }
+                text.color = Color.black;
+                text.fontStyle = FontStyle.Bold;
+            });
+            trigger.triggers.Add(enter);
+            EventTrigger.Entry exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+            exit.callback.AddListener(_ => UpdateSettingsCategoryVisuals());
+            trigger.triggers.Add(exit);
+        }
+
+        private void SelectSettingsPage(int page)
+        {
+            activeSettingsPage = Mathf.Clamp(page, 0, settingsPageRoots.Count - 1);
+            for (int i = 0; i < settingsPageRoots.Count; i++)
+                settingsPageRoots[i].SetActive(i == activeSettingsPage);
+            UpdateSettingsCategoryVisuals();
+            RefreshSettingsPanel(GameFlowManager.Instance);
+        }
+
+        private void UpdateSettingsCategoryVisuals()
+        {
+            for (int i = 0; i < settingsCategoryButtons.Count; i++)
+            {
+                GameObject obj = settingsCategoryButtons[i];
+                bool selected = i == activeSettingsPage;
+                Image img = obj.GetComponent<Image>();
+                Text txt = obj.GetComponentInChildren<Text>();
+                Sprite activeSprite = LoadPauseSprite("hover button");
+                img.sprite = selected ? activeSprite : null;
+                img.type = Image.Type.Simple;
+                img.color = selected && activeSprite != null
+                    ? Color.white
+                    : (selected ? new Color(0.48f, 0.91f, 0.84f, 1f) : new Color(0f, 0f, 0f, 0.92f));
+
+                string[] categoryNames = { "MÀN HÌNH & HIỂN THỊ", "ĐỒ HỌA", "ÂM THANH", "ĐIỀU KHIỂN" };
+                txt.text = selected ? categoryNames[i] : new[] { "Màn hình & Hiển thị", "Đồ họa", "Âm thanh", "Điều khiển" }[i];
+                txt.color = selected ? Color.black : new Color(0.48f, 0.91f, 0.84f, 1f);
+                txt.fontStyle = FontStyle.Bold;
+            }
         }
 
         private Text CreateSettingStepperRow(Transform parent, string label, float yPos, Action onMinus, Action onPlus)
@@ -1739,6 +3311,181 @@ namespace EvoDNA.UI
             Outline outline = target.AddComponent<Outline>();
             outline.effectColor = outlineColor;
             outline.effectDistance = new Vector2(thickness, -thickness);
+        }
+    }
+
+
+    /// <summary>
+    /// Hover riêng cho hai nút xác nhận Game mới.
+    /// Normal: nền đen, chữ màu nhấn và viền phát sáng.
+    /// Hover: nền màu nhấn, chữ đen đậm và ẩn viền.
+    /// </summary>
+    public sealed class ConfirmPopupButtonHover : MonoBehaviour,
+        IPointerEnterHandler, IPointerExitHandler, ISelectHandler, IDeselectHandler
+    {
+        private Image background;
+        private Outline outline;
+        private Text label;
+        private Color accentColor;
+        private Color hoverColor;
+        private bool pointerInside;
+        private bool selected;
+
+        public void Initialize(Image bg, Outline border, Text text,
+            Color normalAccent, Color activeColor)
+        {
+            background = bg;
+            outline = border;
+            label = text;
+            accentColor = normalAccent;
+            hoverColor = activeColor;
+            ApplyNormal();
+        }
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            pointerInside = true;
+            ApplyHover();
+        }
+
+        public void OnPointerExit(PointerEventData eventData)
+        {
+            pointerInside = false;
+            if (selected) ApplyHover();
+            else ApplyNormal();
+        }
+
+        public void OnSelect(BaseEventData eventData)
+        {
+            selected = true;
+            ApplyHover();
+        }
+
+        public void OnDeselect(BaseEventData eventData)
+        {
+            selected = false;
+            if (pointerInside) ApplyHover();
+            else ApplyNormal();
+        }
+
+        private void OnDisable()
+        {
+            pointerInside = false;
+            selected = false;
+            ApplyNormal();
+        }
+
+        private void ApplyNormal()
+        {
+            if (background != null)
+                background.color = new Color(0.005f, 0.008f, 0.008f, 1f);
+            if (outline != null)
+                outline.enabled = true;
+            if (label != null)
+            {
+                label.color = accentColor;
+                label.fontStyle = FontStyle.Normal;
+            }
+        }
+
+        private void ApplyHover()
+        {
+            if (background != null)
+                background.color = hoverColor;
+            if (outline != null)
+                outline.enabled = false;
+            if (label != null)
+            {
+                label.color = Color.black;
+                label.fontStyle = FontStyle.Bold;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hiệu ứng hover/selected cho các lựa chọn trong Pause Menu.
+    /// </summary>
+    public sealed class PauseMenuHoverEffect : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, ISelectHandler, IDeselectHandler
+    {
+        private Image background;
+        private Image accent;
+        private Text label;
+        private Color normalBackground;
+        private Color activeBackground;
+        private bool pointerInside;
+        private bool keyboardSelected;
+        private RectTransform labelRect;
+        private Vector2 labelStartPosition;
+
+        private Color normalLabelColor = Color.white;
+
+        public void Initialize(
+            Image bg,
+            Image accentImage,
+            Text labelText,
+            Color normal,
+            Color active,
+            Color normalTextColor = default)
+        {
+            background = bg;
+            normalLabelColor = normalTextColor.a > 0f ? normalTextColor : Color.white;
+            accent = accentImage;
+            label = labelText;
+            labelRect = labelText != null ? labelText.rectTransform : null;
+            if (labelRect != null) labelStartPosition = labelRect.anchoredPosition;
+            normalBackground = normal;
+            activeBackground = active;
+            RefreshVisual();
+        }
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            pointerInside = true;
+            RefreshVisual();
+        }
+
+        public void OnPointerExit(PointerEventData eventData)
+        {
+            pointerInside = false;
+            RefreshVisual();
+        }
+
+        public void OnSelect(BaseEventData eventData)
+        {
+            keyboardSelected = true;
+            RefreshVisual();
+        }
+
+        public void OnDeselect(BaseEventData eventData)
+        {
+            keyboardSelected = false;
+            RefreshVisual();
+        }
+
+        private void OnDisable()
+        {
+            pointerInside = false;
+            keyboardSelected = false;
+            RefreshVisual();
+        }
+
+        private void RefreshVisual()
+        {
+            bool active = pointerInside || keyboardSelected;
+            if (background != null) background.color = active ? activeBackground : normalBackground;
+            if (accent != null) accent.color = active
+                ? new Color(0.72f, 0.98f, 0.92f, 1f)
+                : new Color(0.72f, 0.98f, 0.92f, 0f);
+            if (label != null)
+            {
+                label.color = active
+                    ? new Color(0.035f, 0.055f, 0.055f, 1f)
+                    : normalLabelColor;
+                label.fontStyle = active ? FontStyle.Bold : FontStyle.Normal;
+            }
+            // Đồng bộ hiệu ứng hover Main Menu: nội dung trượt sang phải 40px.
+            if (labelRect != null)
+                labelRect.anchoredPosition = labelStartPosition + (active ? new Vector2(40f, 0f) : Vector2.zero);
         }
     }
 }
