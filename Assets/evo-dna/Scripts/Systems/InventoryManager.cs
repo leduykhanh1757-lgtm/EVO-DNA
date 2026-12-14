@@ -491,6 +491,16 @@ namespace EvoDNA.Systems
             NotifyChanged();
         }
 
+        public void ApplyLoadedSaveData(List<InventoryEntry> loadedItems, List<CollectedDocument> loadedDocuments)
+        {
+            items = loadedItems != null ? new List<InventoryEntry>(loadedItems) : new List<InventoryEntry>();
+            documents = loadedDocuments != null ? new List<CollectedDocument>(loadedDocuments) : new List<CollectedDocument>();
+            storedPropInstances.Clear();
+            SelectedHotbarIndex = -1;
+            SaveInventoryAtCheckpoint();
+            NotifyChanged();
+        }
+
         private void NotifyChanged()
         {
             OnInventoryChanged?.Invoke();

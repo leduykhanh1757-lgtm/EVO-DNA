@@ -1,6 +1,8 @@
 using System.Collections;
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.Player;
+using EvoDNA.UI;
 
 namespace EvoDNA.Interaction
 {
@@ -85,9 +87,18 @@ namespace EvoDNA.Interaction
             target.CloseDoors();
             yield return new WaitUntil(() => !target.IsMoving);
 
-            // Mô phỏng thời gian thang máy di chuyển.
+            // Mô phỏng thời gian thang máy di chuyển kèm âm thanh chạy & thông báo
+            string floorName = targetFloor == Floor.B1 ? "Tầng Hầm (B1)" : (targetFloor == Floor.F1 ? "Tầng 1 (F1)" : "Tầng 2 (F2)");
+            AudioManager.Instance.SetElevatorMoveLoop(true);
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.ShowNotification($"Thang máy đang di chuyển đến {floorName}...", travelDuration);
+            }
             Debug.Log("[Elevator] Đang di chuyển đến tầng " + targetFloor);
             yield return new WaitForSeconds(travelDuration);
+
+            AudioManager.Instance.SetElevatorMoveLoop(false);
+            AudioManager.Instance.PlayElevatorBell(arrivalPoint.position);
 
             // Dịch chuyển người chơi đến tầng đích.
             player.TeleportToElevator(arrivalPoint);
@@ -98,6 +109,18 @@ namespace EvoDNA.Interaction
 
             player.SetElevatorLock(false);
             isTravelling = false;
+
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.ShowNotification($"Đã đến {floorName}! (Đã lưu Checkpoint)", 2.8f);
+            }
+
+            PlayerHealth ph = player.GetComponent<PlayerHealth>();
+            if (ph != null)
+            {
+                string cpName = targetFloor == Floor.F2 ? "CP4 - Tới Tầng 2 (F2)" : $"Checkpoint - {floorName}";
+                ph.SaveCheckpoint(player.transform.position, player.transform.rotation, cpName, notify: false);
+            }
 
             Debug.Log("[Elevator] Đã đến tầng " + targetFloor);
         }

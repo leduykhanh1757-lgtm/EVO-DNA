@@ -37,7 +37,6 @@ namespace EvoDNA.EditorTools
             }
         }
 
-        [MenuItem("Evo-DNA/Âm thanh: Đồng Bộ Thư Viện Audio (AudioLibrary)", false, 25)]
         public static void Menu_SyncAudioLibrary()
         {
             SyncAudioLibrary(logSummary: true);

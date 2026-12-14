@@ -1,4 +1,5 @@
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.Systems;
 using EvoDNA.UI;
 
@@ -50,7 +51,10 @@ namespace EvoDNA.Interaction
             if (generator.InstalledFuses < generator.RequiredFuses)
             {
                 if (!generator.TryInstallFuse(inventory))
-                    Debug.Log("[Generator] Thiếu cầu chì!");
+                {
+                    AudioManager.Instance.PlayDoorLocked(transform.position);
+                    GameHUDManager.Instance.ShowNotification($"Thiếu Cầu chì máy phát ({generator.InstalledFuses}/{generator.RequiredFuses})!", 2.4f);
+                }
 
                 return;
             }
@@ -58,7 +62,10 @@ namespace EvoDNA.Interaction
             if (!generator.WireRepaired)
             {
                 if (!generator.TryRepairWire(inventory))
-                    Debug.Log("[Generator] Thiếu băng dính!");
+                {
+                    AudioManager.Instance.PlayDoorLocked(transform.position);
+                    GameHUDManager.Instance.ShowNotification("Thiếu Băng dính cách điện để sửa dây máy phát!", 2.4f);
+                }
 
                 return;
             }

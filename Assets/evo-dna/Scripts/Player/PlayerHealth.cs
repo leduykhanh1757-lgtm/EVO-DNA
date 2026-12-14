@@ -304,6 +304,21 @@ namespace EvoDNA.Player
             bandageCount = Mathf.Clamp(savedBandages, 0, MaxBandageStack);
         }
 
+        public void RestoreHealthValueForLoad(float savedHp)
+        {
+            isDead = false;
+            CancelHealing();
+            lastAttackedTime = -999f;
+            invulnerableUntil = Time.time + 1.0f;
+            currentHealth = Mathf.Clamp(savedHp <= 0f ? maxHealth : savedHp, 1f, maxHealth);
+            currentBloodAlpha = IsLowHealth ? 0.28f : 0f;
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.SetBloodOverlay(bloodOverlayTexture, currentBloodAlpha);
+            }
+            GameEvents.RaisePlayerHealthChanged(currentHealth, maxHealth);
+        }
+
         public void SaveCheckpoint(Vector3 pos, Quaternion rot, string checkpointLabel = "Checkpoint", bool notify = false)
         {
             checkpointPosition = pos;

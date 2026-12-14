@@ -184,6 +184,15 @@ namespace EvoDNA.Systems
                 return;
             }
 
+            if (currentState == GameFlowState.MainMenu)
+            {
+                if (GameHUDManager.IsAnyOverlayPopupOpen)
+                {
+                    GameHUDManager.Instance.CloseAllOverlayPopups();
+                }
+                return;
+            }
+
             if (currentState == GameFlowState.Playing)
             {
                 // Nếu đang mở Popup trong game (Tài liệu, Xác nhận DNA, Túi đồ, Hướng dẫn) -> đóng popup trước
@@ -220,11 +229,13 @@ namespace EvoDNA.Systems
         {
             if (hasStartedSession)
             {
+                SaveManager.Instance.ResetPlayTimeForNewGame();
                 Time.timeScale = 1f;
                 SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
                 return;
             }
 
+            SaveManager.Instance.ResetPlayTimeForNewGame();
             hasStartedSession = true;
             EnterGameplay();
             GameHUDManager.Instance.ShowNotification("Tỉnh dậy trong Lab sơ cấp Tầng 1... Hãy tìm đồ đạc và mật mã thoát khỏi phòng.", 4.0f);
@@ -232,8 +243,24 @@ namespace EvoDNA.Systems
 
         public void ContinueGame()
         {
+            if (SaveManager.Instance.HasAnySave())
+            {
+                int slot = SaveManager.Instance.GetMostRecentSlotIndex();
+                LoadGameFromSlot(slot);
+                return;
+            }
+
             hasStartedSession = true;
             EnterGameplay();
+        }
+
+        public void LoadGameFromSlot(int slotIndex)
+        {
+            if (SaveManager.Instance.LoadFromSlot(slotIndex))
+            {
+                hasStartedSession = true;
+                EnterGameplay();
+            }
         }
 
         public void PauseGame()

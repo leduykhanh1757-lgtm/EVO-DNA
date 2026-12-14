@@ -70,6 +70,8 @@ namespace EvoDNA.Audio
         private AudioSource dnaChargeSource;
         private AudioSource uvHumSource;
         private AudioSource alarm3DSource;
+        private AudioSource generator3DSource;
+        private AudioSource elevatorMoveSource;
         private float alarmRemainingTimer;
 
         // 3D Spatial SFX Pool
@@ -140,6 +142,8 @@ namespace EvoDNA.Audio
 
             dragLoopSource = CreateChildSource("Loop_HeavyDrag3D", loop: true, spatial: true, minDist: 1.5f, maxDist: 16f);
             alarm3DSource = CreateChildSource("Loop_KeypadAlarm3D", loop: true, spatial: true, minDist: 2.5f, maxDist: 24f);
+            generator3DSource = CreateChildSource("Loop_Generator3D", loop: true, spatial: true, minDist: 3.0f, maxDist: 26f);
+            elevatorMoveSource = CreateChildSource("Loop_ElevatorMove", loop: true, spatial: false);
 
             GameObject poolRoot = new GameObject("SFX_3D_Pool");
             poolRoot.transform.SetParent(transform, false);
@@ -345,12 +349,24 @@ namespace EvoDNA.Audio
                 if (dragLoopSource != null && dragLoopSource.isPlaying) dragLoopSource.Pause();
                 if (dnaChargeSource != null && dnaChargeSource.isPlaying) dnaChargeSource.Pause();
                 if (uvHumSource != null && uvHumSource.isPlaying) uvHumSource.Pause();
+                if (generator3DSource != null && generator3DSource.isPlaying) generator3DSource.Pause();
+                if (elevatorMoveSource != null && elevatorMoveSource.isPlaying) elevatorMoveSource.Pause();
             }
             else
             {
                 if (uvHumSource != null && uvHumSource.clip != null && uvHumSource.volume > 0.01f && !uvHumSource.isPlaying)
                 {
                     uvHumSource.UnPause();
+                }
+                if (generator3DSource != null && generator3DSource.clip != null && generator3DSource.volume > 0.01f)
+                {
+                    generator3DSource.volume = 0.45f * sfxMul;
+                    if (!generator3DSource.isPlaying) generator3DSource.UnPause();
+                }
+                if (elevatorMoveSource != null && elevatorMoveSource.clip != null && elevatorMoveSource.volume > 0.01f)
+                {
+                    elevatorMoveSource.volume = 0.55f * sfxMul;
+                    if (!elevatorMoveSource.isPlaying) elevatorMoveSource.UnPause();
                 }
             }
         }
@@ -416,6 +432,7 @@ namespace EvoDNA.Audio
             SetHeavyDragLoop(false, Vector3.zero);
             SetDnaChargeLoop(false);
             SetUvHumActive(false);
+            SetElevatorMoveLoop(false);
         }
 
         // =====================================================================
@@ -619,6 +636,44 @@ namespace EvoDNA.Audio
         public void PlayFusePlace(Vector3 pos)
         {
             if (library != null) Play3D(library.fusePlace, pos, 0.78f, 1.5f, 18f, 0.98f, 1.04f);
+        }
+
+        public void SetGeneratorLoop3D(bool active, Vector3 worldPos)
+        {
+            if (generator3DSource == null || library == null || library.generatorLoop == null) return;
+            if (active)
+            {
+                generator3DSource.transform.position = worldPos;
+                if (generator3DSource.clip != library.generatorLoop) generator3DSource.clip = library.generatorLoop;
+                generator3DSource.volume = 0.45f * GameFlowManager.CurrentSfxVolume;
+                if (!generator3DSource.isPlaying) generator3DSource.Play();
+            }
+            else if (generator3DSource.isPlaying)
+            {
+                generator3DSource.volume = 0f;
+                generator3DSource.Stop();
+            }
+        }
+
+        public void SetElevatorMoveLoop(bool active)
+        {
+            if (elevatorMoveSource == null || library == null || library.elevatorMove == null) return;
+            if (active)
+            {
+                if (elevatorMoveSource.clip != library.elevatorMove) elevatorMoveSource.clip = library.elevatorMove;
+                elevatorMoveSource.volume = 0.55f * GameFlowManager.CurrentSfxVolume;
+                if (!elevatorMoveSource.isPlaying) elevatorMoveSource.Play();
+            }
+            else if (elevatorMoveSource.isPlaying)
+            {
+                elevatorMoveSource.volume = 0f;
+                elevatorMoveSource.Stop();
+            }
+        }
+
+        public void PlayElevatorBell(Vector3 pos)
+        {
+            if (library != null) Play3D(library.elevatorBell, pos, 0.85f, 2.0f, 20f, 1f, 1f);
         }
 
         public void PlayItemPickup()

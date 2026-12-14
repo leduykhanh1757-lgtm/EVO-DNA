@@ -1,7 +1,10 @@
 using System;
 using System.Collections;
 using UnityEngine;
+using EvoDNA.Audio;
+using EvoDNA.Player;
 using EvoDNA.Systems;
+using EvoDNA.UI;
 
 namespace EvoDNA.Interaction
 {
@@ -64,8 +67,13 @@ namespace EvoDNA.Interaction
                 return false;
 
             installedFuses++;
+            AudioManager.Instance.PlayFusePlace(transform.position);
             OnStateChanged?.Invoke();
 
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.ShowNotification($"Đã lắp cầu chì máy phát ({installedFuses}/{requiredFuses}).", 2.0f);
+            }
             Debug.Log($"[Generator] Đã lắp cầu chì: " +
                       $"{installedFuses}/{requiredFuses}");
 
@@ -83,8 +91,13 @@ namespace EvoDNA.Interaction
                 return false;
 
             wireRepaired = true;
+            AudioManager.Instance.PlayFusePlace(transform.position);
             OnStateChanged?.Invoke();
 
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.ShowNotification("Đã quấn băng dính cách điện sửa dây máy phát!", 2.2f);
+            }
             Debug.Log("[Generator] Đã sửa dây điện.");
 
             return true;
@@ -99,8 +112,13 @@ namespace EvoDNA.Interaction
                 return false;
 
             circuitCompleted = true;
+            AudioManager.Instance.PlayKeypadGranted();
             OnStateChanged?.Invoke();
 
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.ShowNotification("Đã nối mạch điện máy phát! Bấm [E] để gạt cần khởi động.", 2.6f);
+            }
             Debug.Log("[Generator] Đã hoàn thành mạch điện.");
 
             return true;
@@ -121,6 +139,11 @@ namespace EvoDNA.Interaction
         private IEnumerator StartupRoutine()
         {
             OnStateChanged?.Invoke();
+            AudioManager.Instance.SetGeneratorLoop3D(true, transform.position);
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.ShowNotification("Đang khởi động máy phát điện Tầng hầm...", startupDuration);
+            }
 
             Debug.Log("[Generator] Đang khởi động...");
 
@@ -134,7 +157,41 @@ namespace EvoDNA.Interaction
             OnStateChanged?.Invoke();
             OnPowerRestored?.Invoke();
 
+            AudioManager.Instance.PlayKeypadGranted();
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.ShowNotification("Nguồn điện Tầng hầm & Thang máy đã hoạt động! (Đã lưu Checkpoint CP4)", 3.5f);
+            }
+
+            PlayerHealth ph = FindFirstObjectByType<PlayerHealth>();
+            if (ph != null)
+            {
+                ph.SaveCheckpoint(ph.transform.position, ph.transform.rotation, "CP4 - Điện Tầng Hầm & Thang Máy", notify: false);
+            }
+
             Debug.Log("[Generator] Đã khôi phục nguồn điện!");
+        }
+
+        public void RestoreFromCheckpoint(int savedFuses, bool savedWire, bool savedCircuit, bool savedPower)
+        {
+            StopAllCoroutines();
+            isStarting = false;
+            installedFuses = Mathf.Clamp(savedFuses, 0, requiredFuses);
+            wireRepaired = savedWire;
+            circuitCompleted = savedCircuit;
+            powerRestored = savedPower;
+
+            UpdatePoweredLights();
+            if (AudioManager.HasInstance)
+            {
+                AudioManager.Instance.SetGeneratorLoop3D(powerRestored, transform.position);
+            }
+
+            OnStateChanged?.Invoke();
+            if (powerRestored)
+            {
+                OnPowerRestored?.Invoke();
+            }
         }
 
         // Tự động tìm tất cả đèn và mặt đèn trong khu vực.

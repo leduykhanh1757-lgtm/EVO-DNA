@@ -90,6 +90,15 @@ namespace EvoDNA.Systems
             public bool hasTriggered;
         }
 
+        private struct GeneratorSnapshot
+        {
+            public GeneratorController generator;
+            public int installedFuses;
+            public bool wireRepaired;
+            public bool circuitCompleted;
+            public bool powerRestored;
+        }
+
         private bool hasSnapshot;
         private string currentCheckpointLabel = "CP0 - Phòng Khởi Đầu";
 
@@ -118,6 +127,7 @@ namespace EvoDNA.Systems
         private readonly List<ActiveStateSnapshot> pickupActiveSnapshots = new List<ActiveStateSnapshot>(64);
         private readonly List<FuseBoxSnapshot> fuseBoxSnapshots = new List<FuseBoxSnapshot>(8);
         private readonly List<TriggerZoneSnapshot> triggerZoneSnapshots = new List<TriggerZoneSnapshot>(16);
+        private readonly List<GeneratorSnapshot> generatorSnapshots = new List<GeneratorSnapshot>(4);
 
         // Quest snapshot
         private Dictionary<string, QuestState> savedQuestStates;
@@ -307,10 +317,31 @@ namespace EvoDNA.Systems
                 });
             }
 
+            generatorSnapshots.Clear();
+            GeneratorController[] allGenerators = FindObjectsByType<GeneratorController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < allGenerators.Length; i++)
+            {
+                if (allGenerators[i] == null) continue;
+                generatorSnapshots.Add(new GeneratorSnapshot
+                {
+                    generator = allGenerators[i],
+                    installedFuses = allGenerators[i].InstalledFuses,
+                    wireRepaired = allGenerators[i].WireRepaired,
+                    circuitCompleted = allGenerators[i].CircuitCompleted,
+                    powerRestored = allGenerators[i].PowerRestored
+                });
+            }
+
             // 6. Tiến độ nhiệm vụ
             QuestManager.Instance.CaptureCheckpointState(out savedQuestStates, out savedVisibleQuestId, out savedVisibleObjectiveText);
 
             hasSnapshot = true;
+
+            // Tự động ghi ra khe lưu JSON hiện hành nếu đây là mốc tiến trình thực sự (CP1, CP2, CP3, CP4, Safe Room...)
+            if (!currentCheckpointLabel.StartsWith("CP0", System.StringComparison.OrdinalIgnoreCase))
+            {
+                SaveManager.Instance.AutoSaveActiveSlot(currentCheckpointLabel);
+            }
 
             if (showNotification)
             {
@@ -385,6 +416,15 @@ namespace EvoDNA.Systems
                 if (snap.zone != null)
                 {
                     snap.zone.RestoreFromCheckpoint(snap.hasTriggered);
+                }
+            }
+
+            for (int i = 0; i < generatorSnapshots.Count; i++)
+            {
+                GeneratorSnapshot snap = generatorSnapshots[i];
+                if (snap.generator != null)
+                {
+                    snap.generator.RestoreFromCheckpoint(snap.installedFuses, snap.wireRepaired, snap.circuitCompleted, snap.powerRestored);
                 }
             }
 

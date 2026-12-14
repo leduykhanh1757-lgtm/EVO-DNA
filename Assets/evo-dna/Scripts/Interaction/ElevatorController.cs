@@ -1,5 +1,7 @@
 using System.Collections;
 using UnityEngine;
+using EvoDNA.Audio;
+using EvoDNA.UI;
 
 namespace EvoDNA.Interaction
 {
@@ -97,7 +99,16 @@ namespace EvoDNA.Interaction
 
         public void Interact(GameObject interactor)
         {
-            if (!HasPower || isMoving) return;
+            if (!HasPower)
+            {
+                AudioManager.Instance.PlayDoorLocked(transform.position);
+                if (GameHUDManager.HasInstance)
+                {
+                    GameHUDManager.Instance.ShowNotification("Thang máy chưa có điện! Hãy khởi động máy phát điện ở Tầng hầm.", 2.6f);
+                }
+                return;
+            }
+            if (isMoving) return;
 
             OpenDoors();
         }
@@ -153,6 +164,7 @@ namespace EvoDNA.Interaction
         private IEnumerator MoveDoors(bool opening)
         {
             isMoving = true;
+            AudioManager.Instance.PlayDoorToggle(transform.position, isSliding: true, opening);
 
             Vector3 leftStart = leftDoor.position;
             Vector3 rightStart = rightDoor.position;

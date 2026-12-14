@@ -96,6 +96,7 @@ namespace EvoDNA.Interaction
 
         private NavMeshObstacle doorNavObstacle;
         private Transform navObstacleTransform;
+        private GameObject runtimeTriggerZoneObj;
         private readonly Collider[] overlapHits = new Collider[16];
         private float lastBlockedNotifyTime;
 
@@ -269,9 +270,64 @@ namespace EvoDNA.Interaction
 
             closedWorldPos = transform.position;
             ComputeDoorGeometry();
+            EnsureDoorTriggerZone();
             CacheAttachedPartsInitialPose();
             CreateDoorNavMeshObstacle();
             isUnlocked = (doorType == DoorType.Normal);
+        }
+
+        private void EnsureDoorTriggerZone()
+        {
+            Vector3 lossy = transform.lossyScale;
+            bool hasNegativeScale = lossy.x < 0f || lossy.y < 0f || lossy.z < 0f;
+
+            BoxCollider[] boxes = GetComponents<BoxCollider>();
+            bool hasValidSelfTrigger = false;
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                if (boxes[i] != null && boxes[i].isTrigger)
+                {
+                    if (hasNegativeScale)
+                    {
+                        boxes[i].enabled = false;
+                    }
+                    else
+                    {
+                        hasValidSelfTrigger = true;
+                    }
+                }
+            }
+
+            if (hasValidSelfTrigger) return;
+
+            Vector3 doorwayCenter = hingeWorldPos + closedCenterOffsetFromHinge;
+            Quaternion doorwayRot = Quaternion.LookRotation(initialBladeDir, Vector3.up);
+
+            runtimeTriggerZoneObj = new GameObject($"DoorTriggerZone_{gameObject.name}");
+            runtimeTriggerZoneObj.transform.SetPositionAndRotation(doorwayCenter, doorwayRot);
+            runtimeTriggerZoneObj.transform.localScale = Vector3.one;
+
+            BoxCollider trigger = runtimeTriggerZoneObj.AddComponent<BoxCollider>();
+            trigger.isTrigger = true;
+            trigger.center = Vector3.zero;
+            trigger.size = new Vector3(
+                Mathf.Max(1.85f, doorThickness + 1.75f),
+                Mathf.Max(2.0f, doorHeight + 0.15f),
+                Mathf.Max(0.95f, doorWidth + 0.35f)
+            );
+
+            DoorTriggerRelay relay = runtimeTriggerZoneObj.AddComponent<DoorTriggerRelay>();
+            relay.Initialize(this);
+        }
+
+        internal void HandleRelayTriggerEnter(Collider other)
+        {
+            OnTriggerEnter(other);
+        }
+
+        internal void HandleRelayTriggerExit(Collider other)
+        {
+            OnTriggerExit(other);
         }
 
         private void CacheAttachedPartsInitialPose()
@@ -496,10 +552,26 @@ namespace EvoDNA.Interaction
             {
                 Destroy(navObstacleTransform.gameObject);
             }
+            if (runtimeTriggerZoneObj != null)
+            {
+                Destroy(runtimeTriggerZoneObj);
+            }
+        }
+
+        private void OnEnable()
+        {
+            if (runtimeTriggerZoneObj != null)
+            {
+                runtimeTriggerZoneObj.SetActive(true);
+            }
         }
 
         private void OnDisable()
         {
+            if (runtimeTriggerZoneObj != null)
+            {
+                runtimeTriggerZoneObj.SetActive(false);
+            }
             if (isShowingPopup)
             {
                 ClosePasscodePopup();
@@ -1257,5 +1329,31 @@ namespace EvoDNA.Interaction
             Gizmos.DrawSphere(pTop, 0.06f);
         }
 #endif
+    }
+
+    public sealed class DoorTriggerRelay : MonoBehaviour
+    {
+        private DoorController targetDoor;
+
+        public void Initialize(DoorController door)
+        {
+            targetDoor = door;
+        }
+
+        private void OnTriggerEnter(Collider other)
+        {
+            if (targetDoor != null)
+            {
+                targetDoor.HandleRelayTriggerEnter(other);
+            }
+        }
+
+        private void OnTriggerExit(Collider other)
+        {
+            if (targetDoor != null)
+            {
+                targetDoor.HandleRelayTriggerExit(other);
+            }
+        }
     }
 }
