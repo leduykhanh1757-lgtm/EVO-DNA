@@ -1,4 +1,5 @@
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.Player;
 
 namespace EvoDNA.Interaction
@@ -154,6 +155,7 @@ namespace EvoDNA.Interaction
             fp.SetHiddenState(true, true);
             currentHidingPlayer = fp;
             ActivePlayerHidingSpot = this;
+            AudioManager.Instance.PlayLockerOpenClose(transform.position);
         }
 
         public void ExitHiding()
@@ -167,6 +169,7 @@ namespace EvoDNA.Interaction
             {
                 ActivePlayerHidingSpot = null;
             }
+            AudioManager.Instance.PlayLockerOpenClose(transform.position);
         }
 
         /// <summary>

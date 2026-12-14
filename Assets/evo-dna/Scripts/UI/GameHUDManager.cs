@@ -5,6 +5,7 @@ using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using EvoDNA.AI;
+using EvoDNA.Audio;
 using EvoDNA.Player;
 using EvoDNA.Systems;
 using EvoDNA.Interaction;
@@ -445,6 +446,7 @@ namespace EvoDNA.UI
             if (inventoryPopupRoot == null) return;
 
             bool willOpen = !inventoryPopupRoot.activeSelf;
+            AudioManager.Instance.PlayUiBagOpen();
             if (willOpen)
             {
                 HideSubPopupsOnly();
@@ -491,6 +493,7 @@ namespace EvoDNA.UI
             docViewerBodyText.text = bodyContent;
             documentViewerRoot.transform.SetAsLastSibling();
             documentViewerRoot.SetActive(true);
+            AudioManager.Instance.PlayDocumentPageTurn();
             SetCursorAndPlayerLock(true);
         }
 
@@ -1563,7 +1566,7 @@ namespace EvoDNA.UI
                     if (keyLabel == "XÓA") onClearClicked?.Invoke();
                     else if (keyLabel == "OK") onSubmitClicked?.Invoke();
                     else onDigitClicked?.Invoke(keyLabel[0]);
-                }, btnColor, keyLabel.Length == 1 ? 22 : 17);
+                }, btnColor, keyLabel.Length == 1 ? 22 : 17, playDefaultClickSound: false);
                 AddPanelOutline(keyBtn, borderColor, 1.2f);
             }
 
@@ -1682,18 +1685,40 @@ namespace EvoDNA.UI
             GameObject btnObj = CreatePanel($"Btn_{label}", parent, new Vector2(0.5f, 0.5f), anchoredPos, size, bgColor);
             Button btn = btnObj.AddComponent<Button>();
             ApplyButtonColorTint(btn, bgColor);
-            btn.onClick.AddListener(() => onClick?.Invoke());
+            AttachUiHoverSound(btnObj);
+            btn.onClick.AddListener(() =>
+            {
+                AudioManager.Instance.PlayUiClick();
+                onClick?.Invoke();
+            });
             CreateText("Label", btnObj.transform, label, 17, Color.white, TextAnchor.MiddleCenter);
         }
 
-        private GameObject CreateTopAnchoredButton(Transform parent, string label, Vector2 anchoredPos, Vector2 size, Action onClick, Color bgColor, int fontSize = 17)
+        private GameObject CreateTopAnchoredButton(Transform parent, string label, Vector2 anchoredPos, Vector2 size, Action onClick, Color bgColor, int fontSize = 17, bool playDefaultClickSound = true)
         {
             GameObject btnObj = CreatePanel($"Btn_{label}", parent, new Vector2(0.5f, 1f), anchoredPos, size, bgColor);
             Button btn = btnObj.AddComponent<Button>();
             ApplyButtonColorTint(btn, bgColor);
-            btn.onClick.AddListener(() => onClick?.Invoke());
+            AttachUiHoverSound(btnObj);
+            btn.onClick.AddListener(() =>
+            {
+                if (playDefaultClickSound) AudioManager.Instance.PlayUiClick();
+                onClick?.Invoke();
+            });
             CreateText("Label", btnObj.transform, label, fontSize, Color.white, TextAnchor.MiddleCenter);
             return btnObj;
+        }
+
+        private static void AttachUiHoverSound(GameObject target)
+        {
+            if (target == null) return;
+            EventTrigger trigger = target.AddComponent<EventTrigger>();
+            EventTrigger.Entry enterEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            enterEntry.callback.AddListener(_ =>
+            {
+                if (AudioManager.HasInstance) AudioManager.Instance.PlayUiHover();
+            });
+            trigger.triggers.Add(enterEntry);
         }
 
         private static void ApplyButtonColorTint(Button btn, Color baseColor)

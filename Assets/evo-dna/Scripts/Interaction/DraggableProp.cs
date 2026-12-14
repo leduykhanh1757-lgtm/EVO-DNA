@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.AI;
+using EvoDNA.Audio;
 using EvoDNA.Player;
 using EvoDNA.AI;
 using EvoDNA.Systems;
@@ -178,6 +179,7 @@ namespace EvoDNA.Interaction
             isHeavyDragging = true;
             FirstPersonController fp = interactor.GetComponent<FirstPersonController>();
             if (fp != null) fp.SetDraggingHeavyProp(true);
+            AudioManager.Instance.SetHeavyDragLoop(true, transform.position);
             GameEvents.RaiseNoiseEmitted(transform.position, 4.5f);
         }
 
@@ -186,6 +188,7 @@ namespace EvoDNA.Interaction
             if (!isHeavyDragging) return;
 
             isHeavyDragging = false;
+            if (AudioManager.HasInstance) AudioManager.Instance.SetHeavyDragLoop(false, transform.position);
             if (currentInteractor != null)
             {
                 FirstPersonController fp = currentInteractor.GetComponent<FirstPersonController>();
@@ -207,6 +210,7 @@ namespace EvoDNA.Interaction
             SetCollidersEnabled(false);
 
             inv.StoreCarriedProp(this);
+            AudioManager.Instance.PlayItemPickup();
             GameHUDManager.Instance.ShowNotification($"Đã cất {propName} vào Túi đồ! (Bấm [Tab] để xem)", 2.0f);
             gameObject.SetActive(false);
             return true;
@@ -224,6 +228,23 @@ namespace EvoDNA.Interaction
             transform.position = spawnCenter + centerToPivotOffset;
             gameObject.SetActive(true);
             BeginCarry(interactor);
+        }
+
+        public void RestoreFromCheckpoint(Vector3 savedPos, Quaternion savedRot, bool savedActive)
+        {
+            isCarried = false;
+            isHeavyDragging = false;
+            isThrown = false;
+            holderCamera = null;
+            currentInteractor = null;
+            if (AudioManager.HasInstance) AudioManager.Instance.SetHeavyDragLoop(false, savedPos);
+
+            ChemicalBreak cb = GetComponent<ChemicalBreak>();
+            if (cb != null) cb.ResetForCheckpoint();
+
+            transform.SetPositionAndRotation(savedPos, savedRot);
+            gameObject.SetActive(savedActive);
+            SetCollidersEnabled(savedActive);
         }
 
         public void Interact(GameObject interactor)
@@ -293,6 +314,7 @@ namespace EvoDNA.Interaction
             isCarried = false;
             isHeavyDragging = false;
             isThrown = false;
+            if (AudioManager.HasInstance) AudioManager.Instance.SetHeavyDragLoop(false, transform.position);
             if (currentInteractor != null)
             {
                 FirstPersonController fp = currentInteractor.GetComponent<FirstPersonController>();
@@ -324,6 +346,10 @@ namespace EvoDNA.Interaction
             if (isCarried && holderCamera != null)
             {
                 UpdateCarriedMovement();
+                if (isHeavyDragging && AudioManager.HasInstance)
+                {
+                    AudioManager.Instance.SetHeavyDragLoop(true, transform.position);
+                }
             }
             else if (isThrown)
             {
@@ -517,7 +543,8 @@ namespace EvoDNA.Interaction
 
             SetCollidersEnabled(true);
 
-            // Phát ra tiếng động thu hút hoặc đánh lạc hướng quái vật khi đồ vật rơi xuống
+            // Phát tiếng va chạm kim loại / thủy tinh + thu hút quái vật khi đồ vật rơi xuống
+            AudioManager.Instance.PlayPropMetalDrop(transform.position);
             GameEvents.RaiseNoiseEmitted(transform.position, 11f * scale);
         }
 

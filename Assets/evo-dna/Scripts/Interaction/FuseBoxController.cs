@@ -1,4 +1,5 @@
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.Systems;
 using EvoDNA.UI;
 
@@ -22,6 +23,12 @@ namespace EvoDNA.Interaction
         private bool isActivatedOrBroken;
 
         public bool IsActivated => isActivatedOrBroken;
+
+        public void RestoreFromCheckpoint(bool savedActivated)
+        {
+            isActivatedOrBroken = savedActivated;
+            UpdateIndicatorColor();
+        }
 
         private void Start()
         {
@@ -90,6 +97,7 @@ namespace EvoDNA.Interaction
             isActivatedOrBroken = true;
             DoorController.SetElectricPowerUnlocked(true);
             UpdateIndicatorColor();
+            AudioManager.Instance.PlayFusePlace(transform.position);
 
             GameHUDManager.Instance.ShowNotification($"{reasonText} Toàn bộ Cửa Điện (Electric Door) đã hoạt động!", 3.5f);
             QuestManager.Instance.OnElectricDoorRestored();

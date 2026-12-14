@@ -1,0 +1,80 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 63d1b3532556a874c8a7863ae80fe31c, type: 3}
+  m_Name: EvoDNA_AudioLibrary
+  m_EditorClassIdentifier: Assembly-CSharp::EvoDNA.Audio.AudioLibrary
+  bgmMainMenu: {fileID: 8300000, guid: e3645c8dc3b5dee44bc605b61f36cac3, type: 3}
+  ambLabDarkHum: {fileID: 8300000, guid: 9f6551e39fdeae344a70c4c8cfebdd9f, type: 3}
+  bgmChaseTense: {fileID: 8300000, guid: f15eb3e64dcbc17478a89a7f80fce0fa, type: 3}
+  bgmSafeRoomCalm: {fileID: 8300000, guid: 0a9989d50c252ee40b51222f34534519, type: 3}
+  bgmBossSubjectZero: {fileID: 8300000, guid: 7cbf98e9a42ef5349a5d89bca4e58bea, type: 3}
+  footstepsConcrete:
+  - {fileID: 8300000, guid: 279baa5388881fb45a0ddeb01cce3c12, type: 3}
+  - {fileID: 8300000, guid: be5d4abead95a2e45a82a07258f85e31, type: 3}
+  footstepMetal: {fileID: 8300000, guid: 91d2d5d54033ee743a767f80d40a07c1, type: 3}
+  footstepWater: {fileID: 8300000, guid: 0133f98412b5e6044b610545bec38b4f, type: 3}
+  footstepBrokenGlass: {fileID: 8300000, guid: e6a12862a64284c46abb8f0daeb6f3f4, type: 3}
+  jumpLand: {fileID: 8300000, guid: 7bba052f4e269fb40aff639368594b65, type: 3}
+  heartbeatLoop: {fileID: 8300000, guid: 4797d5090adba224e9f885f3001c6944, type: 3}
+  panting: {fileID: 8300000, guid: f3633a09c2c83d4488d7ac76e49339a8, type: 3}
+  cough: {fileID: 8300000, guid: dabb43143af80f54bb27464453482c28, type: 3}
+  earRing: {fileID: 8300000, guid: fe4aa4c1865891349a2d8dbb4941dd6b, type: 3}
+  playerHurt:
+  - {fileID: 8300000, guid: 175c9335ea3580f42adbe2108408f2a2, type: 3}
+  - {fileID: 8300000, guid: 4027bb741f1d8e94f936f5bf1dfae10a, type: 3}
+  medkitUse: {fileID: 8300000, guid: 403c819d1352dda44af474800f9a6d1e, type: 3}
+  playerDeathSting: {fileID: 8300000, guid: e629796c93853a942a93e7037bb01702, type: 3}
+  knifeSwing: {fileID: 8300000, guid: 1dcf6b04097d3ee488d3d8c9e8459ab8, type: 3}
+  knifeHitFlesh: {fileID: 8300000, guid: 9fbc75e761552b9428a77d69f45011f0, type: 3}
+  knifeBreak: {fileID: 8300000, guid: 4de02809523564848b21980a654f5825, type: 3}
+  pistolFire: {fileID: 8300000, guid: 978914e5c966fea4ebb6000bb18701c8, type: 3}
+  pistolDryFire: {fileID: 8300000, guid: 9ba58bf037c66ef429a77a8990db3612, type: 3}
+  pistolReload: {fileID: 8300000, guid: 114179bb2a8636a47b4f271c0d3a1f9b, type: 3}
+  flashlightClick: {fileID: 8300000, guid: 0f7cb5d2fe27abb418ff816c8fdd710f, type: 3}
+  flashlightDepleted: {fileID: 8300000, guid: 27ee1aba9cbeb7d4d979b291b7875875, type: 3}
+  flashlightUvHum: {fileID: 8300000, guid: b5b6109d0b7d1954ebeef730318f223f, type: 3}
+  dnaAbsorbCharge: {fileID: 8300000, guid: acbc4c54bd83e104999517788b0a3bf0, type: 3}
+  dnaDash: {fileID: 8300000, guid: 48e356082829b424b9d3073877449699, type: 3}
+  dnaCloak: {fileID: 8300000, guid: 7e3fc8488d7792a40a73ea787bac9b6e, type: 3}
+  doorMetalOpen: {fileID: 8300000, guid: 28d23bc523d4d364ab7f3e370fe52af2, type: 3}
+  doorMetalClose: {fileID: 8300000, guid: 64fd04460c301b142bfbeb2ef027163d, type: 3}
+  doorLabSlide: {fileID: 8300000, guid: e9e712e7f8272334a85130e7f1a7f7bb, type: 3}
+  doorLockedRattle: {fileID: 8300000, guid: 837a4398d8941df4696b83c7c03783f4, type: 3}
+  keypadBeep: {fileID: 8300000, guid: 217f24b2510727249b012ef310e30f1b, type: 3}
+  keypadGranted: {fileID: 8300000, guid: 880e802b0b1240e45837349d1f971198, type: 3}
+  keypadDenied: {fileID: 8300000, guid: c89cc3d484f4a4149890ce8099d4f24e, type: 3}
+  keypadAlarmLoop: {fileID: 8300000, guid: 63e5de15cec7c534da7a4da338d6de52, type: 3}
+  fusePlace: {fileID: 8300000, guid: f80146044d4b49745957a4e4cd5df5de, type: 3}
+  itemPickup: {fileID: 8300000, guid: f40a73f99e052f84d844f3e51dd3d234, type: 3}
+  docPageTurn: {fileID: 8300000, guid: 5f2d05c311b64a24ca7a469d0d0e1e1a, type: 3}
+  lockerOpenClose: {fileID: 8300000, guid: 299b042a231efe041b3a4d18f08895e0, type: 3}
+  propDragLoop: {fileID: 8300000, guid: b947795cc19233a4ebef9a0712ce74e1, type: 3}
+  propMetalDrop: {fileID: 8300000, guid: b2ee0afac66919747aae57ee5c9c65d9, type: 3}
+  chemicalBreak: {fileID: 8300000, guid: acf066a7ea0358d40aaa6d9040f3becc, type: 3}
+  generatorLoop: {fileID: 8300000, guid: ad4303642114e33438790d2e1902e8a1, type: 3}
+  elevatorMove: {fileID: 8300000, guid: f647a03897f3aa34b81b7eb42a07a72c, type: 3}
+  elevatorBell: {fileID: 8300000, guid: 4580f516ab0e4734ebbfd381cd40e12d, type: 3}
+  intercomChime: {fileID: 8300000, guid: d21cdd11d143b2146ae0169710ad09db, type: 3}
+  trapElectricArc: {fileID: 8300000, guid: 4e6f3f0cdee8cde45a3a44a55102f8b1, type: 3}
+  trapGasHiss: {fileID: 8300000, guid: 7206a2fac2e13e745a0dac256708609e, type: 3}
+  crawlerIdleLoop: {fileID: 8300000, guid: 395a85c0d8b219943bead93c1467db24, type: 3}
+  crawlerAlert: {fileID: 8300000, guid: dce2c89667f4fec43a9f1a17b5711c5d, type: 3}
+  crawlerAttack: {fileID: 8300000, guid: bc96db36bb3347344808be2980dc335b, type: 3}
+  crawlerDeath: {fileID: 8300000, guid: cf2f7d8f59a366648b3392966445ef47, type: 3}
+  infiltratorWhisper: {fileID: 8300000, guid: 132803b03f5b25045aa97abb72454bf3, type: 3}
+  bossRoar: {fileID: 8300000, guid: 79f580895190bfb48ad63f13f812867d, type: 3}
+  bossAcidSpit: {fileID: 8300000, guid: 72ac4c8b25b552b42be9b06d585c430f, type: 3}
+  uiClick: {fileID: 8300000, guid: 2c15147bcd7330c44891e7494c7a3792, type: 3}
+  uiHover: {fileID: 8300000, guid: 955336cc713b03147b4dc204d4cf2413, type: 3}
+  uiBagOpen: {fileID: 8300000, guid: 371cbda8697aca240bead89d23bf9c14, type: 3}
+  uiObjective: {fileID: 8300000, guid: b3e3c1bf244672a4b8f877f4364946a7, type: 3}
+  uiSaveGame: {fileID: 8300000, guid: 27146dd9ac0fcaa4285d1315239924d5, type: 3}

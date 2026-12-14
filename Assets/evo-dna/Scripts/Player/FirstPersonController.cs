@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using EvoDNA.Audio;
 using EvoDNA.Systems;
 using EvoDNA.UI;
 
@@ -54,6 +55,7 @@ namespace EvoDNA.Player
         private Vector3 velocity;
         private float verticalRotation;
         private float noiseTimer;
+        private float footstepTimer;
 
         // Stamina
         private float currentStamina;
@@ -199,6 +201,7 @@ namespace EvoDNA.Player
             // Tiếng tiếp đất sau khi nhảy (GDD: bán kính 8m)
             if (grounded && !wasGroundedLastFrame && velocity.y < -3.5f * scaleFactor)
             {
+                AudioManager.Instance.PlayJumpLand();
                 GameEvents.RaiseNoiseEmitted(transform.position, jumpLandNoiseRadius * scaleFactor);
             }
             wasGroundedLastFrame = grounded;
@@ -267,6 +270,7 @@ namespace EvoDNA.Player
             {
                 GameEvents.RaisePlayerStaminaChanged(currentStamina, maxStamina);
             }
+            AudioManager.Instance.SetPlayerExhausted(isStaminaExhausted);
 
             // Chiều cao CharacterController (Đứng 1.8m / Cúi 1.0m)
             float targetHeight = IsCrouching ? crouchingHeight : standingHeight;
@@ -314,9 +318,16 @@ namespace EvoDNA.Player
             float bobFactor = IsSprinting ? 1.45f : (IsCrouching ? 0.55f : 1.0f);
             UpdateCameraEffects(grounded && moveDir.sqrMagnitude > 0.1f, bobFactor);
 
-            // Phát tiếng động theo GDD (Cúi 2m | Đi bộ 6m | Chạy 14m)
+            // Phát tiếng động theo GDD (Cúi 2m | Đi bộ 6m | Chạy 14m) + Tiếng bước chân
             if (grounded && moveDir.sqrMagnitude > 0.1f)
             {
+                footstepTimer -= Time.deltaTime;
+                if (footstepTimer <= 0f)
+                {
+                    footstepTimer = IsSprinting ? 0.34f : (IsCrouching ? 0.66f : 0.48f);
+                    AudioManager.Instance.PlayFootstep(IsSprinting, IsCrouching);
+                }
+
                 noiseTimer -= Time.deltaTime;
                 if (noiseTimer <= 0f)
                 {
@@ -324,6 +335,10 @@ namespace EvoDNA.Player
                     float radius = IsSprinting ? sprintNoiseRadius : (IsCrouching ? crouchNoiseRadius : walkNoiseRadius);
                     GameEvents.RaiseNoiseEmitted(transform.position, radius * scaleFactor);
                 }
+            }
+            else
+            {
+                footstepTimer = Mathf.Min(footstepTimer, 0.12f);
             }
         }
 
@@ -445,6 +460,31 @@ namespace EvoDNA.Player
             currentStamina = maxStamina;
             isStaminaExhausted = false;
             GameEvents.RaisePlayerStaminaChanged(currentStamina, maxStamina);
+            if (AudioManager.HasInstance) AudioManager.Instance.SetPlayerExhausted(false);
+        }
+
+        public void ResetForCheckpoint()
+        {
+            velocity = Vector3.zero;
+            verticalRotation = 0f;
+            isDashBursting = false;
+            dashBurstRemaining = 0f;
+            dashSpeedMultiplier = 1f;
+            dashBoostEndTime = 0f;
+            isDraggingHeavyProp = false;
+            isHealingLock = false;
+            isAbsorbingLock = false;
+            IsCrouching = false;
+            IsSprinting = false;
+            shakeTimer = 0f;
+
+            if (cameraRoot != null)
+            {
+                cameraRoot.localRotation = Quaternion.identity;
+            }
+
+            SetHiddenState(false, false);
+            ResetStaminaFull();
         }
 
         public void SetHiddenState(bool hidden, bool lockMovement)

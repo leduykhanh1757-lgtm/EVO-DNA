@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.AI;
+using EvoDNA.Audio;
 using EvoDNA.Interaction;
 using EvoDNA.Player;
 using EvoDNA.Systems;
@@ -158,6 +159,17 @@ namespace EvoDNA.Combat
             RefreshWeaponHUD();
         }
 
+        public void RestoreFromCheckpoint(bool savedHasHandgun, int savedClip, int savedReserve)
+        {
+            hasHandgun = savedHasHandgun;
+            currentClipAmmo = Mathf.Clamp(savedClip, 0, clipCapacity);
+            reserveAmmo = Mathf.Clamp(savedReserve, 0, MaxReserveAmmo);
+            isReloading = false;
+            isAiming = false;
+            recoilOffset = 0f;
+            SetEquipped(false);
+        }
+
         public void UnlockHandgun(int bonusReserveAmmo = 0)
         {
             hasHandgun = true;
@@ -246,6 +258,7 @@ namespace EvoDNA.Combat
         {
             if (currentClipAmmo <= 0)
             {
+                AudioManager.Instance.PlayPistolDryFire();
                 if (reserveAmmo > 0)
                 {
                     GameHUDManager.Instance.ShowNotification("Hết đạn trong băng! Bấm [R] để nạp đạn.", 2.0f);
@@ -263,6 +276,7 @@ namespace EvoDNA.Combat
             lastFireTime = Time.time;
             currentClipAmmo--;
             recoilOffset = 1f;
+            AudioManager.Instance.PlayPistolFire(transform.position);
             RefreshWeaponHUD();
 
             float scale = Mathf.Max(0.5f, transform.localScale.y);
@@ -317,6 +331,7 @@ namespace EvoDNA.Combat
 
             isReloading = true;
             reloadTimer = reloadDuration;
+            AudioManager.Instance.PlayPistolReload();
             RefreshWeaponHUD();
         }
 

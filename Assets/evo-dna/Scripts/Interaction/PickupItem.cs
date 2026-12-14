@@ -1,4 +1,5 @@
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.Systems;
 using EvoDNA.UI;
 
@@ -39,6 +40,7 @@ namespace EvoDNA.Interaction
                 return;
             }
             inv.AddItem(itemId, displayName, category, amount);
+            AudioManager.Instance.PlayItemPickup();
             if (category == ItemCategory.Battery)
             {
                 if (!inv.HasCategory(ItemCategory.Flashlight))

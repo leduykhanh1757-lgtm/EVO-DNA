@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.AI;
+using EvoDNA.Audio;
 using EvoDNA.Interaction;
 using EvoDNA.Player;
 using EvoDNA.Systems;
@@ -98,6 +99,14 @@ namespace EvoDNA.Combat
                     if (cols[i] != null) cols[i].enabled = false;
                 }
             }
+        }
+
+        public void RestoreFromCheckpoint(bool savedHasKnife, int savedDurability)
+        {
+            hasKnife = savedHasKnife;
+            currentDurability = Mathf.Clamp(savedDurability, 0, maxDurability);
+            stabAnimThrust = 0f;
+            SetEquipped(false);
         }
 
         public void ToggleEquip()
@@ -209,6 +218,7 @@ namespace EvoDNA.Combat
 
             // Hủy tàng hình ngay lập tức khi tấn công (GDD Bảng 6.4)
             if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
+            AudioManager.Instance.PlayKnifeSwing();
 
             if (cameraTransform == null) return;
 
@@ -232,6 +242,7 @@ namespace EvoDNA.Combat
                     float finalDamage = isBackstab ? stabDamage * 2f : stabDamage;
 
                     monster.TakeDamage(finalDamage);
+                    AudioManager.Instance.PlayKnifeHitFlesh(hit.point);
                     currentDurability--;
                     RefreshWeaponHUD();
 
@@ -240,6 +251,7 @@ namespace EvoDNA.Combat
 
                     if (currentDurability <= 0)
                     {
+                        AudioManager.Instance.PlayKnifeBreak();
                         SetEquipped(false);
                         GameHUDManager.Instance.ShowNotification("Dao đã gãy sau 3 lần đâm! Hãy tìm dao khác.", 2.6f);
                     }

@@ -94,8 +94,11 @@ Ký hiệu: [x] Đã có & chạy ổn  |  [~] Đã có cơ bản, cần nâng c
    [ ] Hệ thống Save/Load JSON (`SaveSystem.cs`): 3 khe lưu, tự động lưu CP1-CP7,
        Safe Room SR1 (Phòng Y tế Tầng 1) & SR2 (Phòng An ninh Tầng 2), khôi phục
        đồng bộ vị trí, HP, túi đồ, trạng thái cửa/câu đố/quái khi hồi sinh.
-   [ ] Hệ thống Âm thanh hoàn chỉnh: Dark Ambient, nhạc rượt đuổi, nhịp tim & thở
-       gấp khi HP <= 30, tiếng bước chân theo mặt sàn, tiếng đặc trưng 3 loại quái.
+   [x] Hệ thống Âm thanh hoàn chỉnh (`AudioLibrary.cs`, `AudioManager.cs`,
+       `EvoDnaAudioSetup.cs`): 66 file âm thanh đã sắp xếp chuẩn (`Audio/BGM`,
+       `Audio/SFX/...`), tự động chuyển nhạc Main Menu / Lab Ambient / Rượt đuổi
+       Chase / Safe Room / Boss, nhịp tim & thở gấp khi HP <= 30, bước chân,
+       vũ khí, cửa, keypad, còi báo động, quái 3D, DNA và UI — kết nối Settings.
 
 
 ================================================================================

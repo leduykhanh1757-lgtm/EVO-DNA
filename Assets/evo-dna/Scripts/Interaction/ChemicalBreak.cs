@@ -1,5 +1,6 @@
 
 using UnityEngine;
+using EvoDNA.Audio;
 
 namespace EvoDNA.Interaction
 {
@@ -17,6 +18,11 @@ namespace EvoDNA.Interaction
         [SerializeField] private float explosionRadius = 0.5f;
 
         private bool isBroken;
+
+        public void ResetForCheckpoint()
+        {
+            isBroken = false;
+        }
 
         public void Break(Vector3 impactPoint)
         {
@@ -49,8 +55,12 @@ namespace EvoDNA.Interaction
             {
                 AudioSource.PlayClipAtPoint(breakSound, impactPoint);
             }
+            else
+            {
+                AudioManager.Instance.PlayChemicalBreak(impactPoint);
+            }
 
-            Destroy(gameObject);
+            gameObject.SetActive(false);
         }
     }
 }

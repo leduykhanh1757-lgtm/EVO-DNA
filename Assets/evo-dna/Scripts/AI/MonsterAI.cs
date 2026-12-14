@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
+using EvoDNA.Audio;
 using EvoDNA.Systems;
 using EvoDNA.Interaction;
 using EvoDNA.Player;
@@ -101,6 +102,10 @@ namespace EvoDNA.AI
         private float deadFloorY;
         private bool hasDeadFloorY;
         private Light dnaRedGlowLight;
+        private AudioSource idleLoopSource;
+        private float initialCapsuleHeight = 1.8f;
+        private float initialCapsuleRadius = 0.35f;
+        private Vector3 initialCapsuleCenter = new Vector3(0f, 0.9f, 0f);
 
         [Header("Stun & GDD Timers")]
         [SerializeField] private float stunTimer = 0f;
@@ -138,6 +143,8 @@ namespace EvoDNA.AI
 
         public bool IsStunned => stunTimer > 0f;
         public bool IsDead => currentState == MonsterState.Dead;
+        public float CurrentHealth => currentHealth;
+        public bool IsDnaAbsorbed => isDnaAbsorbed;
         public bool IsUnawareOfPlayer => currentState == MonsterState.Patrol || currentState == MonsterState.Investigate;
         public bool CanBeAbsorbed => currentState == MonsterState.Dead && !isDnaAbsorbed;
         public MonsterAbilityType AbilityReward => variant == MonsterVariant.Crawler_Floor1
@@ -150,6 +157,12 @@ namespace EvoDNA.AI
             animator = GetComponent<Animator>();
             navAgent = GetComponent<NavMeshAgent>();
             selfCollider = GetComponent<Collider>();
+            if (selfCollider is CapsuleCollider cap)
+            {
+                initialCapsuleHeight = cap.height;
+                initialCapsuleRadius = cap.radius;
+                initialCapsuleCenter = cap.center;
+            }
             meshRenderers = GetComponentsInChildren<Renderer>();
             spawnOrigin = transform.position;
             lastProgressCheckPos = transform.position;
@@ -222,6 +235,28 @@ namespace EvoDNA.AI
             }
 
             PickNextPatrolPoint();
+            SetupMonster3DIdleAudio();
+        }
+
+        private void SetupMonster3DIdleAudio()
+        {
+            AudioLibrary lib = AudioManager.Instance.Library;
+            if (lib == null) return;
+
+            AudioClip idleClip = variant == MonsterVariant.Infiltrator_Floor2 ? lib.infiltratorWhisper : lib.crawlerIdleLoop;
+            if (idleClip == null) return;
+
+            idleLoopSource = gameObject.AddComponent<AudioSource>();
+            idleLoopSource.clip = idleClip;
+            idleLoopSource.loop = true;
+            idleLoopSource.playOnAwake = false;
+            idleLoopSource.spatialBlend = 1f;
+            idleLoopSource.rolloffMode = AudioRolloffMode.Logarithmic;
+            idleLoopSource.minDistance = 2.0f;
+            idleLoopSource.maxDistance = 17.0f;
+            idleLoopSource.volume = 0.42f;
+            idleLoopSource.dopplerLevel = 0f;
+            idleLoopSource.Play();
         }
 
         private int CountDistantReachableWaypoints(float scale)
@@ -483,7 +518,13 @@ namespace EvoDNA.AI
         {
             if (GameFlowManager.IsGameplayBlocked)
             {
+                if (idleLoopSource != null && idleLoopSource.isPlaying) idleLoopSource.Pause();
                 return;
+            }
+            else if (idleLoopSource != null && currentState != MonsterState.Dead && !idleLoopSource.isPlaying)
+            {
+                if (idleLoopSource.time > 0f) idleLoopSource.UnPause();
+                else idleLoopSource.Play();
             }
 
             if (currentState == MonsterState.Dead)
@@ -531,6 +572,7 @@ namespace EvoDNA.AI
                 if (currentState != MonsterState.Chase && currentState != MonsterState.Attack)
                 {
                     currentState = MonsterState.Chase;
+                    AudioManager.Instance.PlayMonsterAlert(transform.position, variant == MonsterVariant.Infiltrator_Floor2);
                     SetAgentDestination(playerTransform.position, forceRepath: true);
                 }
             }
@@ -877,6 +919,7 @@ namespace EvoDNA.AI
             lastAttackTime = Time.time;
             if (animator != null) animator.speed = 1f;
             animator.SetTrigger(isJumpAttack ? JumpAttackHash : SwipeAttackHash);
+            AudioManager.Instance.PlayMonsterAttack(transform.position);
 
             if (playerHealth != null && !isPlayerHidden)
             {
@@ -1406,6 +1449,8 @@ namespace EvoDNA.AI
         {
             stunTimer = 0f;
             currentState = MonsterState.Dead;
+            if (idleLoopSource != null && idleLoopSource.isPlaying) idleLoopSource.Stop();
+            AudioManager.Instance.PlayMonsterDeath(transform.position);
             StopMovement();
 
             // Tắt NavMeshAgent khi chết để Agent không giữ/nâng lơ lửng xác quái và không cản đường
@@ -1474,6 +1519,98 @@ namespace EvoDNA.AI
             if (dnaRedGlowLight != null)
             {
                 dnaRedGlowLight.enabled = false;
+            }
+        }
+
+        public void RestoreFromCheckpoint(
+            Vector3 savedPos,
+            Quaternion savedRot,
+            float savedHp,
+            bool savedDead,
+            bool savedAbsorbed,
+            bool savedActive)
+        {
+            gameObject.SetActive(savedActive);
+            stunTimer = 0f;
+            sawPlayerHide = false;
+            lostSightTimer = 0f;
+            stateTimer = 0f;
+            isPlayerHidden = false;
+            isRevealedByUV = false;
+            hasIssuedDestination = false;
+            stuckTimer = 0f;
+            currentHealth = Mathf.Clamp(savedHp, 0f, maxHealth);
+            isDnaAbsorbed = savedAbsorbed;
+
+            if (!savedDead)
+            {
+                currentState = MonsterState.Patrol;
+                hasDeadFloorY = false;
+
+                if (selfCollider is CapsuleCollider cap)
+                {
+                    cap.height = initialCapsuleHeight;
+                    cap.radius = initialCapsuleRadius;
+                    cap.center = initialCapsuleCenter;
+                }
+
+                if (dnaRedGlowLight != null)
+                {
+                    dnaRedGlowLight.enabled = false;
+                }
+
+                if (animator != null)
+                {
+                    animator.speed = 1f;
+                    animator.SetBool(IsDeadHash, false);
+                    animator.SetFloat(SpeedHash, 0f);
+                    animator.Rebind();
+                    animator.Update(0f);
+                }
+
+                if (navAgent != null)
+                {
+                    navAgent.enabled = true;
+                    if (NavMesh.SamplePosition(savedPos, out NavMeshHit navHit, 4.0f, NavMesh.AllAreas))
+                    {
+                        navAgent.Warp(navHit.position);
+                    }
+                    else
+                    {
+                        transform.position = savedPos;
+                    }
+                    navAgent.ResetPath();
+                    navAgent.isStopped = false;
+                }
+                else
+                {
+                    transform.position = savedPos;
+                }
+
+                transform.rotation = savedRot;
+                lastProgressCheckPos = transform.position;
+                UpdateInfiltratorVisibility();
+
+                if (idleLoopSource != null && savedActive && !idleLoopSource.isPlaying)
+                {
+                    idleLoopSource.Play();
+                }
+
+                if (savedActive)
+                {
+                    PickNextPatrolPoint();
+                }
+            }
+            else
+            {
+                currentState = MonsterState.Dead;
+                if (navAgent != null) navAgent.enabled = false;
+                if (idleLoopSource != null && idleLoopSource.isPlaying) idleLoopSource.Stop();
+                transform.SetPositionAndRotation(savedPos, savedRot);
+                if (dnaRedGlowLight != null)
+                {
+                    dnaRedGlowLight.enabled = !savedAbsorbed;
+                }
             }
         }
 

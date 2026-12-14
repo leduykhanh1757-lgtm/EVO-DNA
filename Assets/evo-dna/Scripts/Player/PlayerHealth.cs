@@ -1,6 +1,8 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.AI;
+using EvoDNA.Audio;
 using EvoDNA.Interaction;
 using EvoDNA.Systems;
 using EvoDNA.UI;
@@ -64,8 +66,20 @@ namespace EvoDNA.Player
 
         private void Start()
         {
-            SaveCheckpoint(transform.position, transform.rotation);
+            checkpointPosition = transform.position;
+            checkpointRotation = transform.rotation;
             GameEvents.RaisePlayerHealthChanged(currentHealth, maxHealth);
+            StartCoroutine(CaptureInitialCheckpointAfterSceneReady());
+        }
+
+        private IEnumerator CaptureInitialCheckpointAfterSceneReady()
+        {
+            // Chờ 1 frame để toàn bộ Quái (NavMesh Warp) và Cửa hoàn tất khởi tạo rồi mới chụp CP0
+            yield return null;
+            if (!CheckpointSnapshotManager.Instance.HasSnapshot)
+            {
+                SaveCheckpoint(transform.position, transform.rotation, "CP0 - Phòng Khởi Đầu", notify: false);
+            }
         }
 
         private void Update()
@@ -262,6 +276,7 @@ namespace EvoDNA.Player
             healElapsed = 0f;
             healTotalDuration = useMedkit ? medkitUseDuration : bandageUseDuration;
             if (fpController != null) fpController.SetHealingLock(true);
+            AudioManager.Instance.PlayMedkitUse();
             return true;
         }
 
@@ -283,14 +298,17 @@ namespace EvoDNA.Player
             bandageCount = Mathf.Clamp(bandageCount + count, 0, MaxBandageStack);
         }
 
-        public void SaveCheckpoint(Vector3 pos, Quaternion rot)
+        public void SetMedicalCountsForCheckpoint(int savedMedkits, int savedBandages)
+        {
+            medkitCount = Mathf.Clamp(savedMedkits, 0, MaxMedkitStack);
+            bandageCount = Mathf.Clamp(savedBandages, 0, MaxBandageStack);
+        }
+
+        public void SaveCheckpoint(Vector3 pos, Quaternion rot, string checkpointLabel = "Checkpoint", bool notify = false)
         {
             checkpointPosition = pos;
             checkpointRotation = rot;
-            if (inventoryManager != null)
-            {
-                inventoryManager.SaveInventoryAtCheckpoint();
-            }
+            CheckpointSnapshotManager.Instance.CaptureCheckpoint(checkpointLabel, pos, rot, notify);
         }
 
         private void HandleDeath()
@@ -317,20 +335,23 @@ namespace EvoDNA.Player
             currentBloodAlpha = 0f;
             GameHUDManager.Instance.SetBloodOverlay(bloodOverlayTexture, 0f);
 
-            CharacterController cc = GetComponent<CharacterController>();
-            if (cc != null) cc.enabled = false;
-            transform.SetPositionAndRotation(checkpointPosition, checkpointRotation);
-            if (cc != null) cc.enabled = true;
-
-            if (fpController != null)
+            bool restoredWorld = CheckpointSnapshotManager.Instance.RestoreLastCheckpoint(this);
+            if (!restoredWorld)
             {
-                fpController.SetHiddenState(false, false);
-                fpController.ResetStaminaFull();
-            }
+                CharacterController cc = GetComponent<CharacterController>();
+                if (cc != null) cc.enabled = false;
+                transform.SetPositionAndRotation(checkpointPosition, checkpointRotation);
+                if (cc != null) cc.enabled = true;
 
-            if (inventoryManager != null)
-            {
-                inventoryManager.RestoreInventoryOnDeath();
+                if (fpController != null)
+                {
+                    fpController.ResetForCheckpoint();
+                }
+
+                if (inventoryManager != null)
+                {
+                    inventoryManager.RestoreInventoryOnDeath();
+                }
             }
 
             GameEvents.RaisePlayerHealthChanged(currentHealth, maxHealth);

@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.AI;
+using EvoDNA.Audio;
 using EvoDNA.Combat;
 using EvoDNA.Player;
 using EvoDNA.Systems;
@@ -375,6 +376,7 @@ namespace EvoDNA.Interaction
             absorbHoldElapsed = 0f;
             if (dnaSystem != null) dnaSystem.CancelCloakOnAction();
             if (playerController != null) playerController.SetAbsorbingLock(true);
+            AudioManager.Instance.SetDnaChargeLoop(true);
             GameHUDManager.Instance.SetActionProgress(true, "Đang hấp thụ DNA (Giữ Chuột Trái 2s)...", 0f);
         }
 
@@ -414,6 +416,7 @@ namespace EvoDNA.Interaction
             if (absorbingTargetMonster == null) return;
             absorbingTargetMonster = null;
             absorbHoldElapsed = 0f;
+            if (AudioManager.HasInstance) AudioManager.Instance.SetDnaChargeLoop(false);
             if (playerController != null) playerController.SetAbsorbingLock(false);
             GameHUDManager.Instance.SetActionProgress(false, string.Empty, 0f);
             if (!string.IsNullOrEmpty(notifyMsg))

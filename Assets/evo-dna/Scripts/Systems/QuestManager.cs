@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.UI;
 
 namespace EvoDNA.Systems
@@ -50,7 +51,39 @@ namespace EvoDNA.Systems
 
         private readonly Dictionary<string, QuestState> questStates = new Dictionary<string, QuestState>(StringComparer.OrdinalIgnoreCase);
         private string currentVisibleQuestId = string.Empty;
+        private string currentVisibleObjectiveText = string.Empty;
         private bool introHintShown;
+
+        public void CaptureCheckpointState(out Dictionary<string, QuestState> savedStates, out string savedVisibleId, out string savedObjectiveText)
+        {
+            savedStates = new Dictionary<string, QuestState>(questStates, StringComparer.OrdinalIgnoreCase);
+            savedVisibleId = currentVisibleQuestId;
+            savedObjectiveText = currentVisibleObjectiveText;
+        }
+
+        public void RestoreCheckpointState(Dictionary<string, QuestState> savedStates, string savedVisibleId, string savedObjectiveText)
+        {
+            questStates.Clear();
+            if (savedStates != null)
+            {
+                foreach (KeyValuePair<string, QuestState> kv in savedStates)
+                {
+                    questStates[kv.Key] = kv.Value;
+                }
+            }
+
+            currentVisibleQuestId = savedVisibleId ?? string.Empty;
+            currentVisibleObjectiveText = savedObjectiveText ?? string.Empty;
+
+            if (!string.IsNullOrEmpty(currentVisibleQuestId) && !string.IsNullOrEmpty(currentVisibleObjectiveText))
+            {
+                GameHUDManager.Instance.SetObjectiveText(currentVisibleObjectiveText);
+            }
+            else
+            {
+                GameHUDManager.Instance.ClearObjectiveImmediate();
+            }
+        }
 
         private void Awake()
         {
@@ -95,6 +128,8 @@ namespace EvoDNA.Systems
 
             questStates[questId] = QuestState.Active;
             currentVisibleQuestId = questId;
+            currentVisibleObjectiveText = objectiveDisplayText;
+            AudioManager.Instance.PlayUiObjective();
             GameHUDManager.Instance.SetObjectiveText(objectiveDisplayText);
         }
 
@@ -112,6 +147,8 @@ namespace EvoDNA.Systems
                 !string.IsNullOrEmpty(completedBannerText))
             {
                 currentVisibleQuestId = string.Empty;
+                currentVisibleObjectiveText = string.Empty;
+                AudioManager.Instance.PlayUiObjective();
                 GameHUDManager.Instance.CompleteAndHideObjective(completedBannerText, hideDelaySeconds);
             }
         }

@@ -28,6 +28,13 @@ namespace EvoDNA.Interaction
 
         private bool hasTriggered;
 
+        public bool HasTriggered => hasTriggered;
+
+        public void RestoreFromCheckpoint(bool savedTriggered)
+        {
+            hasTriggered = savedTriggered;
+        }
+
         private void Awake()
         {
             BoxCollider bc = GetComponent<BoxCollider>();

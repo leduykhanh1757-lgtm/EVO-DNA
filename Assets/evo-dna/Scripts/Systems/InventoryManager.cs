@@ -60,6 +60,8 @@ namespace EvoDNA.Systems
 
         private readonly Dictionary<string, Stack<DraggableProp>> storedPropInstances = new Dictionary<string, Stack<DraggableProp>>();
         private List<InventoryEntry> savedCheckpointItems = new List<InventoryEntry>();
+        private List<CollectedDocument> savedCheckpointDocuments = new List<CollectedDocument>();
+        private readonly Dictionary<string, List<DraggableProp>> savedCheckpointStoredProps = new Dictionary<string, List<DraggableProp>>();
         private PlayerHealth playerHealth;
         private KnifeWeapon knifeWeapon;
         private HandgunWeapon handgunWeapon;
@@ -456,11 +458,36 @@ namespace EvoDNA.Systems
         public void SaveInventoryAtCheckpoint()
         {
             savedCheckpointItems = new List<InventoryEntry>(items);
+            savedCheckpointDocuments = new List<CollectedDocument>(documents);
+            savedCheckpointStoredProps.Clear();
+            foreach (KeyValuePair<string, Stack<DraggableProp>> kv in storedPropInstances)
+            {
+                if (kv.Value != null && kv.Value.Count > 0)
+                {
+                    savedCheckpointStoredProps[kv.Key] = new List<DraggableProp>(kv.Value);
+                }
+            }
         }
 
         public void RestoreInventoryOnDeath()
         {
             items = new List<InventoryEntry>(savedCheckpointItems);
+            documents = new List<CollectedDocument>(savedCheckpointDocuments);
+            storedPropInstances.Clear();
+            foreach (KeyValuePair<string, List<DraggableProp>> kv in savedCheckpointStoredProps)
+            {
+                Stack<DraggableProp> stack = new Stack<DraggableProp>();
+                // Đẩy ngược lại để giữ đúng thứ tự LIFO ban đầu
+                for (int i = kv.Value.Count - 1; i >= 0; i--)
+                {
+                    if (kv.Value[i] != null) stack.Push(kv.Value[i]);
+                }
+                if (stack.Count > 0)
+                {
+                    storedPropInstances[kv.Key] = stack;
+                }
+            }
+            SelectedHotbarIndex = -1;
             NotifyChanged();
         }
 

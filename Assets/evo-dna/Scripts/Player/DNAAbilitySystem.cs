@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using EvoDNA.AI;
+using EvoDNA.Audio;
 using EvoDNA.Interaction;
 using EvoDNA.Systems;
 using EvoDNA.UI;
@@ -36,7 +37,19 @@ namespace EvoDNA.Player
 
         public MonsterAbilityType CurrentAbility => currentAbility;
         public bool IsCloaked => isCloaked;
+        public bool HasTriggeredFirstParasiteSB5 => hasTriggeredFirstParasiteSB5;
         public float CooldownRemaining => Mathf.Max(0f, nextReadyTime - Time.time);
+
+        public void RestoreFromCheckpoint(MonsterAbilityType savedAbility, bool savedParasiteSB5)
+        {
+            EndCloak(notify: false);
+            currentAbility = savedAbility;
+            hasTriggeredFirstParasiteSB5 = savedParasiteSB5;
+            nextReadyTime = 0f;
+            activeTotalCooldown = savedAbility == MonsterAbilityType.InfiltratorCloak ? cloakCooldown : dashCooldown;
+            GameEvents.RaiseAbilityCopied(currentAbility);
+            PushAbilityHUD();
+        }
 
         public static string GetAbilityDisplayName(MonsterAbilityType ability)
         {
@@ -98,10 +111,11 @@ namespace EvoDNA.Player
 
             if (playerHealth != null)
             {
-                playerHealth.SaveCheckpoint(transform.position, transform.rotation);
+                playerHealth.SaveCheckpoint(transform.position, transform.rotation, "CP3 - Ký Sinh DNA Lần Đầu (SB5)", notify: false);
             }
 
             GameHUDManager.Instance.TriggerBriefBlackFade(1.2f);
+            AudioManager.Instance.PlayUiSaveGame();
             GameHUDManager.Instance.ShowNotification(
                 "Một sinh vật ký sinh từ xác Kẻ Bò Trườn đã nhập vào cơ thể! Mở khóa LƯỚT NHANH — Bấm [X] để dùng (Checkpoint CP3 đã lưu).",
                 5.0f);
@@ -207,6 +221,7 @@ namespace EvoDNA.Player
                     fpController.TriggerDashBurst(dashBurstDistance, dashBurstDuration, dashPostSpeedMultiplier, dashPostBoostDuration);
                 }
                 GameEvents.RaiseNoiseEmitted(transform.position, dashNoiseRadius);
+                AudioManager.Instance.PlayDnaDash();
                 GameHUDManager.Instance.ShowNotification("Kích hoạt LƯỚT NHANH (Dash)! Lao nhanh & tăng tốc 3 giây.", 2.0f);
             }
             else if (currentAbility == MonsterAbilityType.InfiltratorCloak)
@@ -216,6 +231,7 @@ namespace EvoDNA.Player
                 cloakEndTime = Time.time + cloakDuration;
                 nextReadyTime = Time.time + cloakCooldown;
                 GameEvents.RaisePlayerHiddenChanged(true);
+                AudioManager.Instance.PlayDnaCloak();
                 GameHUDManager.Instance.ShowNotification("Kích hoạt TÀNG HÌNH (4 giây)! Lưu ý: Tấn công hoặc tương tác sẽ hủy tàng hình.", 2.4f);
             }
 

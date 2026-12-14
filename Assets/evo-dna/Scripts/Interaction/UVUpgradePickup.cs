@@ -1,4 +1,5 @@
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.Player;
 using EvoDNA.UI;
 
@@ -40,6 +41,7 @@ namespace EvoDNA.Interaction
 
             if (flashlight.UnlockUVUpgrade())
             {
+                AudioManager.Instance.PlayItemPickup();
                 gameObject.SetActive(false);
             }
         }

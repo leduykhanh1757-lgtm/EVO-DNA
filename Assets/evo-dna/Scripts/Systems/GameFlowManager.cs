@@ -254,7 +254,10 @@ namespace EvoDNA.Systems
                 playerHealth.RespawnAtCheckpoint();
             }
             EnterGameplay();
-            GameHUDManager.Instance.ShowNotification("Đã hồi sinh tại Checkpoint gần nhất.", 2.4f);
+            string cpLabel = CheckpointSnapshotManager.HasInstance
+                ? CheckpointSnapshotManager.Instance.CurrentCheckpointLabel
+                : "Checkpoint gần nhất";
+            GameHUDManager.Instance.ShowNotification($"Đã tải lại {cpLabel} — Toàn bộ cửa, quái vật và đồ vật đã quay về trạng thái lúc lưu.", 3.0f);
         }
 
         public void ReturnToMainMenu()

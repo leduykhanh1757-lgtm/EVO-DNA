@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using EvoDNA.Audio;
 using EvoDNA.Systems;
 using EvoDNA.UI;
 using System.Collections;
@@ -55,6 +56,17 @@ namespace EvoDNA.Player
             isFlashlightOn = false;
 
             EnsureSpotLight();
+            ApplyLightState();
+        }
+
+        public void RestoreFromCheckpoint(bool savedHasFlashlight, bool savedHasUV)
+        {
+            StopAllCoroutines();
+            isFlickering = false;
+            hasFlashlight = savedHasFlashlight;
+            hasUVUpgrade = savedHasUV;
+            isFlashlightOn = false;
+            isUVMode = false;
             ApplyLightState();
         }
 
@@ -208,7 +220,7 @@ namespace EvoDNA.Player
         private IEnumerator BatteryDepletedFlicker()
         {
             isFlickering = true;
-            PlayFlashlightSound(depletedSound);
+            PlayFlashlightSound(depletedSound, isDepleted: true);
 
             // Chập chờn 3 lần
             for (int i = 0; i < flickerCount; i++)
@@ -237,11 +249,19 @@ namespace EvoDNA.Player
             GameHUDManager.Instance.ShowNotification("Đèn pin đã hết pin!", 2.0f);
         }
 
-        private void PlayFlashlightSound(AudioClip clip)
+        private void PlayFlashlightSound(AudioClip clip, bool isDepleted = false)
         {
             if (flashlightAudioSource != null && clip != null)
             {
                 flashlightAudioSource.PlayOneShot(clip, audioVolume);
+            }
+            else if (isDepleted)
+            {
+                AudioManager.Instance.PlayFlashlightDepleted();
+            }
+            else
+            {
+                AudioManager.Instance.PlayFlashlightClick();
             }
         }
 
@@ -267,6 +287,11 @@ namespace EvoDNA.Player
 
             float basePower = isUVMode ? uvIntensity : normalIntensity;
             spotLight.intensity = basePower * distanceAttenuationCompensation;
+
+            if (AudioManager.HasInstance)
+            {
+                AudioManager.Instance.SetUvHumActive(hasFlashlight && isFlashlightOn && isUVMode);
+            }
         }
     }
 }

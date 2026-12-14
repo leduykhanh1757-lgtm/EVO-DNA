@@ -22,6 +22,14 @@ namespace EvoDNA.Player
         private bool hasShownLowBatteryWarning = false;
 
         public float CurrentEnergy => currentEnergy;
+        public bool HasInstalledFirstBattery => hasInstalledFirstBattery;
+
+        public void RestoreFromCheckpoint(float savedEnergy, bool savedInstalledFirst)
+        {
+            currentEnergy = Mathf.Clamp(savedEnergy, 0f, batteryCapacity);
+            hasInstalledFirstBattery = savedInstalledFirst;
+            hasShownLowBatteryWarning = false;
+        }
 
         public float BatteryPercentage =>
             Mathf.Clamp01(currentEnergy / batteryCapacity);
