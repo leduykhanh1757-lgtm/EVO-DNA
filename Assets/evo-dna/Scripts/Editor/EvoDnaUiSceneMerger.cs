@@ -7,6 +7,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.Video;
+using EvoDNA.Player;
 using EvoDNA.UI;
 
 namespace EvoDNA.EditorTools
@@ -68,9 +69,12 @@ namespace EvoDNA.EditorTools
                     continue;
                 }
 
-                // Không bao giờ chuyển Player, Map, Quái, Đèn hay Thang máy từ scene UI
+                // Không bao giờ chuyển nhân vật Player_POV, Map, Quái, Đèn hay Thang máy từ scene UI
+                // (Lưu ý: KHÔNG lọc chuỗi "player" chung chung để tránh bỏ qua MainMenuVideoPlayer!)
                 string lower = candidate.name.ToLowerInvariant();
-                if (lower.Contains("player") || lower.Contains("demo_moitruong") || lower.Contains("monster") ||
+                if (candidate.GetComponent<FirstPersonController>() != null ||
+                    lower == "player_pov" || lower == "pf_player_pov" ||
+                    lower.Contains("demo_moitruong") || lower.Contains("monster") ||
                     lower.Contains("elevator") || lower.Contains("generator") || lower.Contains("directional light"))
                 {
                     continue;
@@ -112,6 +116,18 @@ namespace EvoDNA.EditorTools
                             mainRoots[m] = null;
                             break;
                         }
+                    }
+                }
+
+                // Đảm bảo mọi VideoPlayer nền Menu chạy ở UnscaledGameTime để không bị đứng hình khi Time.timeScale = 0
+                VideoPlayer[] movedVideos = candidate.GetComponentsInChildren<VideoPlayer>(true);
+                for (int v = 0; v < movedVideos.Length; v++)
+                {
+                    if (movedVideos[v] != null)
+                    {
+                        movedVideos[v].timeUpdateMode = VideoTimeUpdateMode.UnscaledGameTime;
+                        movedVideos[v].isLooping = true;
+                        EditorUtility.SetDirty(movedVideos[v]);
                     }
                 }
 

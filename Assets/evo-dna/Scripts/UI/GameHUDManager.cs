@@ -6,6 +6,7 @@ using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.SceneManagement;
+using UnityEngine.Video;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -279,8 +280,12 @@ namespace EvoDNA.UI
                 Destroy(bagIconTexture);
             }
             if (pauseGradientTexture != null) Destroy(pauseGradientTexture);
-            if (pauseHoverSprite != null) Destroy(pauseHoverSprite);
-            if (pauseHoverTexture != null) Destroy(pauseHoverTexture);
+            // Chỉ Destroy pauseHoverSprite khi nó là sprite tạo động từ pauseHoverTexture (không Destroy asset PNG gốc)
+            if (pauseHoverTexture != null)
+            {
+                if (pauseHoverSprite != null) Destroy(pauseHoverSprite);
+                Destroy(pauseHoverTexture);
+            }
             if (instance == this)
             {
                 instance = null;
@@ -532,6 +537,31 @@ namespace EvoDNA.UI
                 return;
             }
 
+            // Đảm bảo các lớp ảnh phủ trang trí / độ sáng (Overlay / Effect / Vignette) không chắn chuột các nút trong SettingsCanvas
+            Image[] allSettingsImages = sceneSettingsCanvas.GetComponentsInChildren<Image>(true);
+            for (int i = 0; i < allSettingsImages.Length; i++)
+            {
+                Image img = allSettingsImages[i];
+                if (img == null) continue;
+                string imgName = img.gameObject.name.ToLowerInvariant();
+                bool isDecorativeOverlay =
+                    imgName.Contains("overlay") ||
+                    imgName.Contains("effect") ||
+                    imgName.Contains("vignette") ||
+                    imgName.Contains("dark") ||
+                    imgName.Contains("white") ||
+                    imgName.Contains("frame");
+
+                if (isDecorativeOverlay &&
+                    img.GetComponent<Button>() == null &&
+                    img.GetComponent<Slider>() == null &&
+                    img.GetComponent<SettingsRowHoverEffect>() == null &&
+                    img.GetComponent<SettingsCategoryItem>() == null)
+                {
+                    img.raycastTarget = false;
+                }
+            }
+
             Button[] buttons = sceneSettingsCanvas.GetComponentsInChildren<Button>(true);
 
             for (int i = 0; i < buttons.Length; i++)
@@ -550,11 +580,12 @@ namespace EvoDNA.UI
 
                 if (isBackButton)
                 {
-                    button.onClick.RemoveListener(
-                        () => GameFlowManager.Instance.CloseSettings());
-
-                    button.onClick.AddListener(
-                        () => GameFlowManager.Instance.CloseSettings());
+                    button.onClick = new Button.ButtonClickedEvent();
+                    button.onClick.AddListener(() =>
+                    {
+                        AudioManager.Instance.PlayUiClick();
+                        GameFlowManager.Instance.CloseSettings();
+                    });
 
                     Debug.Log($"[GameHUDManager] Bound Settings back button: {buttonName}", button);
                 }
@@ -588,6 +619,14 @@ namespace EvoDNA.UI
                 string buttonName = button.gameObject.name ?? "";
                 string labelText = GetComponentTextProperty(button.transform);
 
+                bool isStartButton =
+                    buttonName.IndexOf("start", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    buttonName.IndexOf("play", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    buttonName.IndexOf("batdau", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    labelText.IndexOf("bắt đầu", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    labelText.IndexOf("chơi mới", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    labelText.Trim().Equals("Start", StringComparison.OrdinalIgnoreCase);
+
                 bool isSettingsButton =
                     buttonName.IndexOf("setting",
                         StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -606,10 +645,25 @@ namespace EvoDNA.UI
                     labelText.Trim().Equals("Thoát",
                         StringComparison.OrdinalIgnoreCase);
 
+                if (isStartButton)
+                {
+                    button.onClick = new Button.ButtonClickedEvent();
+                    button.onClick.AddListener(() =>
+                    {
+                        AudioManager.Instance.PlayUiClick();
+                        GameFlowManager.Instance.StartNewGame();
+                    });
+                    Debug.Log($"[GameHUDManager] Đã liên kết nút Bắt đầu game: {buttonName}", button);
+                }
+
                 if (isSettingsButton)
                 {
-                    button.onClick.RemoveListener(OpenSettingsFromMainMenu);
-                    button.onClick.AddListener(OpenSettingsFromMainMenu);
+                    button.onClick = new Button.ButtonClickedEvent();
+                    button.onClick.AddListener(() =>
+                    {
+                        AudioManager.Instance.PlayUiClick();
+                        OpenSettingsFromMainMenu();
+                    });
                 }
 
                 if (isExitButton)
@@ -617,7 +671,11 @@ namespace EvoDNA.UI
                     // Xóa cả các sự kiện OnClick cũ được cấu hình trong Inspector
                     // để tránh Application.Quit() chạy đồng thời với Popup.
                     button.onClick = new Button.ButtonClickedEvent();
-                    button.onClick.AddListener(OpenExitConfirmPopup);
+                    button.onClick.AddListener(() =>
+                    {
+                        AudioManager.Instance.PlayUiClick();
+                        OpenExitConfirmPopup();
+                    });
 
                     Debug.Log("[GameHUDManager] Đã liên kết nút Thoát Main Menu với Popup.");
                 }
@@ -679,6 +737,8 @@ namespace EvoDNA.UI
             if (sceneMainMenuCanvas != null)
                 sceneMainMenuCanvas.SetActive(showMainMenu);
 
+            SyncMainMenuVideoPlayback(showMainMenu);
+
             if (sceneSettingsCanvas != null)
             {
                 sceneSettingsCanvas.SetActive(showSettings);
@@ -707,6 +767,27 @@ namespace EvoDNA.UI
                 if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
+            }
+        }
+
+        private void SyncMainMenuVideoPlayback(bool shouldPlay)
+        {
+            VideoPlayer[] players = FindObjectsByType<VideoPlayer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < players.Length; i++)
+            {
+                VideoPlayer vp = players[i];
+                if (vp == null) continue;
+                vp.timeUpdateMode = VideoTimeUpdateMode.UnscaledGameTime;
+                vp.isLooping = true;
+                if (shouldPlay)
+                {
+                    if (!vp.gameObject.activeSelf) vp.gameObject.SetActive(true);
+                    if (!vp.isPlaying) vp.Play();
+                }
+                else if (vp.isPlaying)
+                {
+                    vp.Pause();
+                }
             }
         }
 
@@ -2330,6 +2411,31 @@ namespace EvoDNA.UI
             {
                 Debug.LogError("[GameHUDManager] Không tìm thấy SettingsCanvas để bind nút Apply/Reset.", this);
                 return;
+            }
+
+            // Đảm bảo các lớp ảnh phủ trang trí / độ sáng (Overlay / Effect / Vignette) không chắn chuột các nút trong SettingsCanvas
+            Image[] allSettingsImages = sceneSettingsCanvas.GetComponentsInChildren<Image>(true);
+            for (int i = 0; i < allSettingsImages.Length; i++)
+            {
+                Image img = allSettingsImages[i];
+                if (img == null) continue;
+                string imgName = img.gameObject.name.ToLowerInvariant();
+                bool isDecorativeOverlay =
+                    imgName.Contains("overlay") ||
+                    imgName.Contains("effect") ||
+                    imgName.Contains("vignette") ||
+                    imgName.Contains("dark") ||
+                    imgName.Contains("white") ||
+                    imgName.Contains("frame");
+
+                if (isDecorativeOverlay &&
+                    img.GetComponent<Button>() == null &&
+                    img.GetComponent<Slider>() == null &&
+                    img.GetComponent<SettingsRowHoverEffect>() == null &&
+                    img.GetComponent<SettingsCategoryItem>() == null)
+                {
+                    img.raycastTarget = false;
+                }
             }
 
             Button[] buttons = sceneSettingsCanvas.GetComponentsInChildren<Button>(true);

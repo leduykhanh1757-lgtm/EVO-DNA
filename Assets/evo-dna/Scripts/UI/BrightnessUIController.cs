@@ -40,6 +40,9 @@ public class BrightnessUIController : MonoBehaviour
         brightnessSlider.onValueChanged.RemoveListener(UpdateBrightness);
         brightnessSlider.onValueChanged.AddListener(UpdateBrightness);
 
+        if (darkOverlay != null) darkOverlay.raycastTarget = false;
+        if (whiteOverlay != null) whiteOverlay.raycastTarget = false;
+
         if (createGameplayOverlay)
             CreateGameplayOverlays();
 
@@ -117,6 +120,7 @@ public class BrightnessUIController : MonoBehaviour
     private void SetOverlayColor(Image image, Color baseColor, float alpha)
     {
         if (image == null) return;
+        image.raycastTarget = false;
         baseColor.a = alpha;
         image.color = baseColor;
     }

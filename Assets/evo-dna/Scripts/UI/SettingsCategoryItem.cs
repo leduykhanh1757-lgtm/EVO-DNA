@@ -2,6 +2,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using EvoDNA.Audio;
 
 /// <summary>
 /// One settings category button.
@@ -9,7 +10,7 @@ using UnityEngine.EventSystems;
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class SettingsCategoryItem : MonoBehaviour,
-    IPointerEnterHandler, IPointerExitHandler
+    IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
 {
     [System.Serializable]
     private struct VisualState
@@ -52,6 +53,7 @@ public sealed class SettingsCategoryItem : MonoBehaviour,
     private bool hasDefaultLabelText;
     private bool isSelected;
     private bool isHovered;
+    private int lastClickFrame = -1;
 
     private void Awake()
     {
@@ -119,10 +121,19 @@ public sealed class SettingsCategoryItem : MonoBehaviour,
         button.onClick.RemoveListener(HandleClick);
         button.onClick.AddListener(HandleClick);
 
-        if (background != null)
+        // Đảm bảo luôn có ít nhất 1 Graphic nhận Raycast trên vùng bấm của nút danh mục
+        Image rootHitImage = GetComponent<Image>();
+        if (rootHitImage != null)
         {
-            background.raycastTarget = false;
-            button.targetGraphic = null;
+            rootHitImage.raycastTarget = true;
+            button.targetGraphic = rootHitImage;
+            if (background != null && background != rootHitImage)
+                background.raycastTarget = false;
+        }
+        else if (background != null)
+        {
+            background.raycastTarget = true;
+            button.targetGraphic = background;
         }
 
         if (label != null)
@@ -140,6 +151,7 @@ public sealed class SettingsCategoryItem : MonoBehaviour,
     public void OnPointerEnter(PointerEventData eventData)
     {
         isHovered = true;
+        if (AudioManager.HasInstance) AudioManager.Instance.PlayUiHover();
         RefreshVisual();
     }
 
@@ -149,8 +161,18 @@ public sealed class SettingsCategoryItem : MonoBehaviour,
         RefreshVisual();
     }
 
+    public void OnPointerClick(PointerEventData eventData)
+    {
+        HandleClick();
+    }
+
     private void HandleClick()
     {
+        if (lastClickFrame == Time.frameCount) return;
+        lastClickFrame = Time.frameCount;
+
+        if (AudioManager.HasInstance) AudioManager.Instance.PlayUiClick();
+
         if (menu == null)
             menu = GetComponentInParent<SettingsCategoryMenuController>();
 
@@ -172,31 +194,39 @@ public sealed class SettingsCategoryItem : MonoBehaviour,
     private void RefreshVisual()
     {
         VisualState state = isSelected ? selected : (isHovered ? hover : normal);
+        bool isHoverOnly = !isSelected && isHovered;
 
         if (background != null)
         {
-            background.sprite = state.sprite;
-            background.enabled = state.sprite != null;
+            background.sprite = state.sprite != null ? state.sprite : normal.sprite;
+            background.enabled = background.sprite != null;
+            // Tránh nút hover trắng xóa (do sprite hover nền trắng + chữ trắng): phủ màu xanh teal đậm dễ đọc, hòa hợp giữa trạng thái Thường và Đang chọn
+            background.color = isHoverOnly
+                ? new Color(0.14f, 0.34f, 0.36f, 0.96f)
+                : Color.white;
             RectTransform bgRect = background.rectTransform;
             bgRect.anchorMin = new Vector2(0.5f, 0.5f);
             bgRect.anchorMax = new Vector2(0.5f, 0.5f);
             bgRect.pivot = new Vector2(0.5f, 0.5f);
-            // Khi Selected, dịch khung sang phải 10px; kích thước giữ nguyên.
+            // Dịch khung mượt sang phải: +8px khi Hover, +20px khi Selected
             Vector2 stateBackgroundOffset = backgroundOffset;
             if (isSelected)
                 stateBackgroundOffset.x += 20f;
+            else if (isHoverOnly)
+                stateBackgroundOffset.x += 8f;
             bgRect.anchoredPosition = stateBackgroundOffset;
             bgRect.sizeDelta = new Vector2(
                 Mathf.Max(1f, state.width),
                 Mathf.Max(1f, state.height));
             background.type = Image.Type.Simple;
             background.preserveAspect = false;
-            background.raycastTarget = false;
+            Image rootImg = GetComponent<Image>();
+            background.raycastTarget = (rootImg == null || background == rootImg);
         }
 
         if (label != null)
         {
-            label.color = state.textColor;
+            label.color = isHoverOnly ? Color.white : state.textColor;
 
             // Khi Selected, chuyển nội dung chữ thành IN HOA.
             // Khi bỏ chọn, khôi phục nguyên văn bản ban đầu.
@@ -205,16 +235,18 @@ public sealed class SettingsCategoryItem : MonoBehaviour,
                     ? labelDefaultText.ToUpperInvariant()
                     : labelDefaultText;
 
-            // Chỉ chữ ở trạng thái Selected chuyển sang Bold.
+            // Chữ chuyển sang Bold khi Hover hoặc Selected để rõ nét hơn
             if (hasDefaultFontStyle)
-                label.fontStyle = isSelected
+                label.fontStyle = (isSelected || isHoverOnly)
                     ? labelDefaultFontStyle | FontStyles.Bold
                     : labelDefaultFontStyle;
 
-            // Khi Selected, dịch chữ sang phải 10px.
+            // Dịch chữ đồng bộ theo khung: +8px khi Hover, +20px khi Selected
             Vector2 stateLabelOffset = labelOffset;
             if (isSelected)
                 stateLabelOffset.x += 20f;
+            else if (isHoverOnly)
+                stateLabelOffset.x += 8f;
             label.rectTransform.anchoredPosition = stateLabelOffset;
             label.raycastTarget = false;
         }
