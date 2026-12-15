@@ -40,6 +40,7 @@ namespace EvoDNA.Interaction
                 return;
             }
             inv.AddItem(itemId, displayName, category, amount);
+            QuestManager.Instance.OnItemPickedUp(itemId);
             AudioManager.Instance.PlayItemPickup();
             if (category == ItemCategory.Battery)
             {

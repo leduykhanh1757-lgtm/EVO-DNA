@@ -676,6 +676,11 @@ namespace EvoDNA.Audio
             if (library != null) Play3D(library.elevatorBell, pos, 0.85f, 2.0f, 20f, 1f, 1f);
         }
 
+        public void PlayIntercomChime()
+        {
+            if (library != null) Play2D(library.intercomChime, 0.72f, 1f, 1f);
+        }
+
         public void PlayItemPickup()
         {
             if (library != null) Play2D(library.itemPickup, 0.62f, 0.96f, 1.05f);

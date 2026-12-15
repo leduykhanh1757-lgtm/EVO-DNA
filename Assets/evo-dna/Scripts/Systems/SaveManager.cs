@@ -55,6 +55,7 @@ namespace EvoDNA.Systems
 
         // World objects
         public bool electricPowerUnlocked;
+        public bool serverLockdownLifted;
         public List<DoorSaveEntry> doors = new List<DoorSaveEntry>();
         public List<MonsterSaveEntry> monsters = new List<MonsterSaveEntry>();
         public List<PropSaveEntry> props = new List<PropSaveEntry>();
@@ -62,6 +63,8 @@ namespace EvoDNA.Systems
         public List<FuseBoxSaveEntry> fuseBoxes = new List<FuseBoxSaveEntry>();
         public List<GeneratorSaveEntry> generators = new List<GeneratorSaveEntry>();
         public List<TriggerZoneSaveEntry> triggerZones = new List<TriggerZoneSaveEntry>();
+        public List<LockdownSwitchSaveEntry> lockdownSwitches = new List<LockdownSwitchSaveEntry>();
+        public List<ServerPuzzleSaveEntry> serverPuzzles = new List<ServerPuzzleSaveEntry>();
 
         // Quests
         public List<QuestSaveEntry> quests = new List<QuestSaveEntry>();
@@ -76,6 +79,8 @@ namespace EvoDNA.Systems
     [Serializable] public class FuseBoxSaveEntry { public string path; public bool isActivated; }
     [Serializable] public class GeneratorSaveEntry { public string path; public int installedFuses; public bool wireRepaired; public bool circuitCompleted; public bool powerRestored; }
     [Serializable] public class TriggerZoneSaveEntry { public string path; public bool hasTriggered; }
+    [Serializable] public class LockdownSwitchSaveEntry { public string path; public bool isActivated; }
+    [Serializable] public class ServerPuzzleSaveEntry { public string path; public int currentStepIndex; public bool isSequenceSolved; public bool isCardActivated; }
     [Serializable] public class QuestSaveEntry { public string questId; public int state; }
 
     /// <summary>
@@ -341,7 +346,8 @@ namespace EvoDNA.Systems
                 checkpointLabel = string.IsNullOrEmpty(checkpointLabel) ? "Đã lưu tiến trình" : checkpointLabel,
                 savedTimestamp = DateTime.Now.ToString("dd/MM HH:mm"),
                 playTimeSeconds = sessionPlayTimeSeconds,
-                electricPowerUnlocked = DoorController.IsElectricPowerUnlocked
+                electricPowerUnlocked = DoorController.IsElectricPowerUnlocked,
+                serverLockdownLifted = DoorController.IsServerRoomLockdownLifted
             };
 
             FirstPersonController player = FindFirstObjectByType<FirstPersonController>();
@@ -492,6 +498,26 @@ namespace EvoDNA.Systems
                 data.triggerZones.Add(new TriggerZoneSaveEntry { path = GetHierarchyPath(zones[i].transform), hasTriggered = zones[i].HasTriggered });
             }
 
+            ServerLockdownSwitch[] switches = FindObjectsByType<ServerLockdownSwitch>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < switches.Length; i++)
+            {
+                if (switches[i] == null) continue;
+                data.lockdownSwitches.Add(new LockdownSwitchSaveEntry { path = GetHierarchyPath(switches[i].transform), isActivated = switches[i].IsActivated });
+            }
+
+            ServerPuzzleController[] serverPuzzles = FindObjectsByType<ServerPuzzleController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < serverPuzzles.Length; i++)
+            {
+                if (serverPuzzles[i] == null) continue;
+                data.serverPuzzles.Add(new ServerPuzzleSaveEntry
+                {
+                    path = GetHierarchyPath(serverPuzzles[i].transform),
+                    currentStepIndex = serverPuzzles[i].CurrentStepIndex,
+                    isSequenceSolved = serverPuzzles[i].IsSequenceSolved,
+                    isCardActivated = serverPuzzles[i].IsCardActivated
+                });
+            }
+
             QuestManager.Instance.CaptureCheckpointState(out Dictionary<string, QuestState> qStates, out string visId, out string visObj);
             if (qStates != null)
             {
@@ -518,6 +544,7 @@ namespace EvoDNA.Systems
 
             // 1. Nguồn điện & Cửa
             DoorController.SetElectricPowerUnlocked(data.electricPowerUnlocked);
+            DoorController.SetServerRoomLockdownLifted(data.serverLockdownLifted);
             Dictionary<string, DoorSaveEntry> doorMap = new Dictionary<string, DoorSaveEntry>(data.doors.Count);
             for (int i = 0; i < data.doors.Count; i++) doorMap[data.doors[i].path] = data.doors[i];
             DoorController[] doors = FindObjectsByType<DoorController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -590,6 +617,30 @@ namespace EvoDNA.Systems
             {
                 if (zones[i] != null && zoneMap.TryGetValue(GetHierarchyPath(zones[i].transform), out bool trig))
                     zones[i].RestoreFromCheckpoint(trig);
+            }
+
+            if (data.lockdownSwitches != null && data.lockdownSwitches.Count > 0)
+            {
+                Dictionary<string, bool> swMap = new Dictionary<string, bool>(data.lockdownSwitches.Count);
+                for (int i = 0; i < data.lockdownSwitches.Count; i++) swMap[data.lockdownSwitches[i].path] = data.lockdownSwitches[i].isActivated;
+                ServerLockdownSwitch[] switches = FindObjectsByType<ServerLockdownSwitch>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < switches.Length; i++)
+                {
+                    if (switches[i] != null && swMap.TryGetValue(GetHierarchyPath(switches[i].transform), out bool act))
+                        switches[i].RestoreFromCheckpoint(act);
+                }
+            }
+
+            if (data.serverPuzzles != null && data.serverPuzzles.Count > 0)
+            {
+                Dictionary<string, ServerPuzzleSaveEntry> spMap = new Dictionary<string, ServerPuzzleSaveEntry>(data.serverPuzzles.Count);
+                for (int i = 0; i < data.serverPuzzles.Count; i++) spMap[data.serverPuzzles[i].path] = data.serverPuzzles[i];
+                ServerPuzzleController[] serverPuzzles = FindObjectsByType<ServerPuzzleController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < serverPuzzles.Length; i++)
+                {
+                    if (serverPuzzles[i] != null && spMap.TryGetValue(GetHierarchyPath(serverPuzzles[i].transform), out ServerPuzzleSaveEntry entry))
+                        serverPuzzles[i].RestoreFromCheckpoint(entry.currentStepIndex, entry.isSequenceSolved, entry.isCardActivated);
+                }
             }
 
             // 5. Quái vật

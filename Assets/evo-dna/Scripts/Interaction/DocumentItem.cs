@@ -43,9 +43,10 @@ namespace EvoDNA.Interaction
 
         public void Interact(GameObject interactor)
         {
+            InventoryManager inv = null;
             if (interactor != null)
             {
-                InventoryManager inv = interactor.GetComponent<InventoryManager>();
+                inv = interactor.GetComponent<InventoryManager>();
                 if (inv != null)
                 {
                     inv.AddDocument(documentId, documentTitle, documentContent);
@@ -59,6 +60,10 @@ namespace EvoDNA.Interaction
             else if (!string.IsNullOrEmpty(customQuestId) && !string.IsNullOrEmpty(customObjectiveText))
             {
                 QuestManager.Instance.ActivateOrUpdateQuest(customQuestId, customObjectiveText);
+            }
+            else
+            {
+                QuestManager.Instance.OnDocumentRead(documentId, inv);
             }
 
             GameHUDManager.Instance.OpenDocumentViewer(documentTitle, documentContent);

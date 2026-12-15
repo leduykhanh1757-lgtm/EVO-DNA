@@ -162,21 +162,24 @@ Mục tiêu: Xuống Tầng hầm sửa máy phát điện, bật điện trụ 
          và quét dọn sạch component gắn nhầm trên tường `Wallpaper` Tầng 2.
 
 --------------------------------------------------------------------------------
-SPRINT 3: TOÀN BỘ KHU VỰC TẦNG 2 (BÓNG MA UV + CAMERA + CĐ4, CĐ5, CĐ6, CĐ7)
+SPRINT 3 (ĐÃ HOÀN THÀNH): TOÀN BỘ KHU VỰC TẦNG 2 (BÓNG MA UV + CAMERA + CĐ4, CĐ5, CĐ6, CĐ7)
 --------------------------------------------------------------------------------
 Mục tiêu: Hoàn thiện toàn bộ mạch thâm nhập Tầng 2 đến khi kích hoạt Thẻ từ cao cấp.
-[ ] 3.1. [Dev 2] Hoàn thiện quái `Infiltrator` (Bóng Ma Sinh Học): gắn model mới
-         từ Des, shader bán trong suốt trong bóng tối, lộ rõ khi soi đèn UV (`V`),
-         di chuyển êm, đòn cào để lại vệt cào 1s, hấp thụ DNA cho Tàng hình (4s).
-[ ] 3.2. [Dev 3] Làm CĐ4 (Phòng An ninh - `SR2`): hệ thống Camera giám sát dùng
-         `RenderTexture` xem vị trí 3 quái Tầng 2 + tủ lấy Thẻ từ Phòng Lưu trữ.
-[ ] 3.3. [Dev 3] Làm CĐ5 (Phòng Lưu trữ hồ sơ): 3 hồ sơ mẫu vật (`E-07`, `E-03`,
-         `E-00`) -> ghép mật mã `070300` mở cửa Phòng Giám đốc (sai kêu bíp 12m).
-[ ] 3.4. [Dev 3] Làm CĐ6 (Phòng Giám đốc - `SB8`): tài liệu hé lộ sự thật Tiến sĩ
-         Blackwood + Thẻ từ cao cấp (Chưa kích hoạt) + nút gỡ phong tỏa Phòng Server.
-[ ] 3.5. [Dev 3] Làm CĐ7 (Phòng Server - `CP6`): bật 3 tủ server theo thứ tự
-         Vàng (Lưu trữ) -> Xanh (Mạng) -> Đỏ (Xác thực) (sai hú còi 20m) + kích
-         hoạt Thẻ từ cao cấp (5s).
+[x] 3.1. [Dev 2] Hoàn thiện quái `Infiltrator` (Bóng Ma Sinh Học trong `MonsterAI.cs`):
+         bán trong suốt trong bóng tối, lộ rõ khi soi đèn UV (`V`), thấy bóng mờ
+         qua Camera CCTV, đòn cào để lại vệt cào 1s, hấp thụ DNA cho Tàng hình (4s).
+[x] 3.2. [Dev 3] Làm CĐ4 (Phòng An ninh - `SR2`): hệ thống Camera giám sát dùng
+         `RenderTexture` (`SecurityCameraSystem.cs`, `SecurityMonitorInteractable.cs`)
+         xem vị trí quái Tầng 2 + tủ lấy Thẻ từ Phòng Lưu trữ + Trạm lưu `SR2`.
+[x] 3.3. [Dev 3] Làm CĐ5 (Phòng Lưu trữ hồ sơ): 3 hồ sơ mẫu vật (`E-07`, `E-03`,
+         `E-00`) -> ghép mật mã `070300` mở cửa Phòng Giám đốc (sai 3 lần hú còi 12m,
+         mở xong lưu `CP5`).
+[x] 3.4. [Dev 3] Làm CĐ6 (Phòng Giám đốc - `SB8`): tài liệu hé lộ sự thật Tiến sĩ
+         Blackwood + Thẻ từ cao cấp (Chưa kích hoạt) + nút gỡ phong tỏa Phòng Server
+         (`ServerLockdownSwitch.cs`).
+[x] 3.5. [Dev 3] Làm CĐ7 (Phòng Server - `CP6`): bật 3 tủ server theo thứ tự
+         Vàng (Lưu trữ) -> Xanh (Mạng) -> Đỏ (Xác thực) (`ServerPuzzleController.cs`,
+         `ServerRackInteractable.cs`, sai hú còi 20m) + kích hoạt Thẻ từ cao cấp (5s).
 
 --------------------------------------------------------------------------------
 SPRINT 4: TRẬN TRÙM CUỐI (SUBJECT ZERO), ÂM THANH, CÀI ĐẶT & BUILD WINDOWS

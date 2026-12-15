@@ -99,6 +99,20 @@ namespace EvoDNA.Systems
             public bool powerRestored;
         }
 
+        private struct LockdownSwitchSnapshot
+        {
+            public ServerLockdownSwitch lockdownSwitch;
+            public bool isActivated;
+        }
+
+        private struct ServerPuzzleSnapshot
+        {
+            public ServerPuzzleController serverPuzzle;
+            public int currentStepIndex;
+            public bool isSequenceSolved;
+            public bool isCardActivated;
+        }
+
         private bool hasSnapshot;
         private string currentCheckpointLabel = "CP0 - Phòng Khởi Đầu";
 
@@ -121,6 +135,7 @@ namespace EvoDNA.Systems
 
         // World snapshot
         private bool savedElectricPowerUnlocked;
+        private bool savedServerLockdownLifted;
         private readonly List<DoorStateSnapshot> doorSnapshots = new List<DoorStateSnapshot>(64);
         private readonly List<MonsterStateSnapshot> monsterSnapshots = new List<MonsterStateSnapshot>(16);
         private readonly List<PropStateSnapshot> propSnapshots = new List<PropStateSnapshot>(64);
@@ -128,6 +143,8 @@ namespace EvoDNA.Systems
         private readonly List<FuseBoxSnapshot> fuseBoxSnapshots = new List<FuseBoxSnapshot>(8);
         private readonly List<TriggerZoneSnapshot> triggerZoneSnapshots = new List<TriggerZoneSnapshot>(16);
         private readonly List<GeneratorSnapshot> generatorSnapshots = new List<GeneratorSnapshot>(4);
+        private readonly List<LockdownSwitchSnapshot> lockdownSwitchSnapshots = new List<LockdownSwitchSnapshot>(4);
+        private readonly List<ServerPuzzleSnapshot> serverPuzzleSnapshots = new List<ServerPuzzleSnapshot>(4);
 
         // Quest snapshot
         private Dictionary<string, QuestState> savedQuestStates;
@@ -211,6 +228,7 @@ namespace EvoDNA.Systems
 
             // 1. Nguồn điện & toàn bộ Cửa
             savedElectricPowerUnlocked = DoorController.IsElectricPowerUnlocked;
+            savedServerLockdownLifted = DoorController.IsServerRoomLockdownLifted;
             doorSnapshots.Clear();
             DoorController[] allDoors = FindObjectsByType<DoorController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < allDoors.Length; i++)
@@ -332,6 +350,32 @@ namespace EvoDNA.Systems
                 });
             }
 
+            lockdownSwitchSnapshots.Clear();
+            ServerLockdownSwitch[] allLockdownSwitches = FindObjectsByType<ServerLockdownSwitch>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < allLockdownSwitches.Length; i++)
+            {
+                if (allLockdownSwitches[i] == null) continue;
+                lockdownSwitchSnapshots.Add(new LockdownSwitchSnapshot
+                {
+                    lockdownSwitch = allLockdownSwitches[i],
+                    isActivated = allLockdownSwitches[i].IsActivated
+                });
+            }
+
+            serverPuzzleSnapshots.Clear();
+            ServerPuzzleController[] allServerPuzzles = FindObjectsByType<ServerPuzzleController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < allServerPuzzles.Length; i++)
+            {
+                if (allServerPuzzles[i] == null) continue;
+                serverPuzzleSnapshots.Add(new ServerPuzzleSnapshot
+                {
+                    serverPuzzle = allServerPuzzles[i],
+                    currentStepIndex = allServerPuzzles[i].CurrentStepIndex,
+                    isSequenceSolved = allServerPuzzles[i].IsSequenceSolved,
+                    isCardActivated = allServerPuzzles[i].IsCardActivated
+                });
+            }
+
             // 6. Tiến độ nhiệm vụ
             QuestManager.Instance.CaptureCheckpointState(out savedQuestStates, out savedVisibleQuestId, out savedVisibleObjectiveText);
 
@@ -371,6 +415,7 @@ namespace EvoDNA.Systems
 
             // 1. Khôi phục nguồn điện & toàn bộ Cửa về đúng trạng thái đóng/mở/khóa lúc lưu Checkpoint
             DoorController.SetElectricPowerUnlocked(savedElectricPowerUnlocked);
+            DoorController.SetServerRoomLockdownLifted(savedServerLockdownLifted);
             for (int i = 0; i < doorSnapshots.Count; i++)
             {
                 DoorStateSnapshot snap = doorSnapshots[i];
@@ -425,6 +470,24 @@ namespace EvoDNA.Systems
                 if (snap.generator != null)
                 {
                     snap.generator.RestoreFromCheckpoint(snap.installedFuses, snap.wireRepaired, snap.circuitCompleted, snap.powerRestored);
+                }
+            }
+
+            for (int i = 0; i < lockdownSwitchSnapshots.Count; i++)
+            {
+                LockdownSwitchSnapshot snap = lockdownSwitchSnapshots[i];
+                if (snap.lockdownSwitch != null)
+                {
+                    snap.lockdownSwitch.RestoreFromCheckpoint(snap.isActivated);
+                }
+            }
+
+            for (int i = 0; i < serverPuzzleSnapshots.Count; i++)
+            {
+                ServerPuzzleSnapshot snap = serverPuzzleSnapshots[i];
+                if (snap.serverPuzzle != null)
+                {
+                    snap.serverPuzzle.RestoreFromCheckpoint(snap.currentStepIndex, snap.isSequenceSolved, snap.isCardActivated);
                 }
             }
 

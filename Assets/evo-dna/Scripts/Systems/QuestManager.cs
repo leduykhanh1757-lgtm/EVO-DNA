@@ -23,6 +23,10 @@ namespace EvoDNA.Systems
     {
         public const string QuestEscapeStartRoom = "quest_escape_start_room";
         public const string QuestRestoreElectricDoor = "quest_restore_electric_door";
+        public const string QuestFloor2ArchiveAccess = "quest_floor2_archive_access";
+        public const string QuestFloor2DirectorCode = "quest_floor2_director_code";
+        public const string QuestFloor2ServerLockdown = "quest_floor2_server_lockdown";
+        public const string QuestFloor2ServerActivation = "quest_floor2_server_activation";
 
         private static QuestManager instance;
 
@@ -243,6 +247,153 @@ namespace EvoDNA.Systems
                 QuestRestoreElectricDoor,
                 "HOÀN THÀNH: Cửa Điện Tầng 1 đã hoạt động",
                 2.5f);
+        }
+
+        // =====================================================================
+        // CÁC ĐIỀU KIỆN KÍCH HOẠT NHIỆM VỤ TẦNG 2 — SPRINT 3 (CĐ4 - CĐ7)
+        // =====================================================================
+
+        public void OnUsedSecurityCameras()
+        {
+            if (IsQuestCompleted(QuestFloor2ArchiveAccess)) return;
+            ActivateOrUpdateQuest(
+                QuestFloor2ArchiveAccess,
+                "PHÒNG AN NINH TẦNG 2 (CĐ4)\n- Quan sát vị trí quái trên Camera và tìm Thẻ Từ Phòng Lưu Trữ");
+        }
+
+        public void OnDiscoveredArchiveKeycardDoor()
+        {
+            if (IsQuestCompleted(QuestFloor2ArchiveAccess)) return;
+            ActivateOrUpdateQuest(
+                QuestFloor2ArchiveAccess,
+                "MỞ PHÒNG LƯU TRỮ HỒ SƠ (CĐ4)\n- Tìm Thẻ Từ Phòng Lưu Trữ trong Phòng An Ninh (SR2)");
+        }
+
+        public void OnItemPickedUp(string itemId)
+        {
+            if (string.IsNullOrEmpty(itemId)) return;
+
+            if (string.Equals(itemId, "keycard_archive", StringComparison.OrdinalIgnoreCase))
+            {
+                CompleteQuest(QuestFloor2ArchiveAccess, "HOÀN THÀNH: Đã có Thẻ Từ Phòng Lưu Trữ", 2.2f);
+                if (!IsQuestCompleted(QuestFloor2DirectorCode))
+                {
+                    ActivateOrUpdateQuest(
+                        QuestFloor2DirectorCode,
+                        "TÌM MẬT MÃ PHÒNG GIÁM ĐỐC (CĐ5)\n- Mở Phòng Lưu Trữ và thu thập 3 Hồ sơ mẫu vật (E-07, E-03, E-00)");
+                }
+            }
+            else if (string.Equals(itemId, "keycard_master_inactive", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!IsQuestCompleted(QuestFloor2ServerActivation))
+                {
+                    ActivateOrUpdateQuest(
+                        QuestFloor2ServerLockdown,
+                        "PHÒNG GIÁM ĐỐC (CĐ6)\n- Đã lấy Thẻ Từ Cao Cấp (Chưa kích hoạt)\n- Bấm nút Gỡ Phong Tỏa Phòng Server rồi sang Phòng Server (CĐ7)");
+                }
+            }
+        }
+
+        public void OnDocumentRead(string docId, InventoryManager inv)
+        {
+            if (string.IsNullOrEmpty(docId)) return;
+
+            if (string.Equals(docId, "doc_archive_e07", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(docId, "doc_archive_e03", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(docId, "doc_archive_e00", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsQuestCompleted(QuestFloor2DirectorCode)) return;
+
+                int foundCount = 0;
+                if (inv != null)
+                {
+                    if (inv.HasDocument("doc_archive_e07")) foundCount++;
+                    if (inv.HasDocument("doc_archive_e03")) foundCount++;
+                    if (inv.HasDocument("doc_archive_e00")) foundCount++;
+                }
+                else
+                {
+                    foundCount = 1;
+                }
+
+                if (foundCount >= 3)
+                {
+                    ActivateOrUpdateQuest(
+                        QuestFloor2DirectorCode,
+                        "MẬT MÃ PHÒNG GIÁM ĐỐC (3/3 HỒ SƠ)\n- Ghép E-07 -> E-03 -> E-00 thành mã 070300 để mở Phòng Giám Đốc");
+                }
+                else
+                {
+                    ActivateOrUpdateQuest(
+                        QuestFloor2DirectorCode,
+                        $"TÌM HỒ SƠ PHÒNG LƯU TRỮ ({foundCount}/3)\n- Thu thập đủ 3 hồ sơ E-07, E-03, E-00 để ghép mật mã Phòng Giám Đốc");
+                }
+            }
+            else if (string.Equals(docId, "doc_director_blackwood_truth", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!IsQuestCompleted(QuestFloor2ServerLockdown))
+                {
+                    ActivateOrUpdateQuest(
+                        QuestFloor2ServerLockdown,
+                        "SỰ THẬT VỀ BLACKWOOD (CĐ6)\n- Lấy Thẻ Từ Cao Cấp và bấm nút Gỡ Phong Tỏa Phòng Server");
+                }
+            }
+        }
+
+        public void OnDiscoveredDirectorPasscodeDoor()
+        {
+            if (IsQuestCompleted(QuestFloor2DirectorCode)) return;
+            ActivateOrUpdateQuest(
+                QuestFloor2DirectorCode,
+                "CỬA PHÒNG GIÁM ĐỐC KHÓA MẬT MÃ (CĐ5)\n- Tìm 3 hồ sơ mẫu vật (E-07, E-03, E-00) trong Phòng Lưu Trữ");
+        }
+
+        public void OnDirectorOfficeUnlocked()
+        {
+            CompleteQuest(QuestFloor2DirectorCode, "HOÀN THÀNH: Đã mở khóa Phòng Giám Đốc (070300)", 2.5f);
+        }
+
+        public void OnDiscoveredServerLockdownDoor()
+        {
+            if (IsQuestCompleted(QuestFloor2ServerLockdown)) return;
+            ActivateOrUpdateQuest(
+                QuestFloor2ServerLockdown,
+                "PHÒNG SERVER BỊ PHONG TỎA (CĐ6)\n- Vào Phòng Giám Đốc bấm nút Gỡ Phong Tỏa Phòng Server");
+        }
+
+        public void OnServerLockdownLifted()
+        {
+            CompleteQuest(QuestFloor2ServerLockdown, "HOÀN THÀNH: Đã gỡ phong tỏa Phòng Server", 2.2f);
+            if (!IsQuestCompleted(QuestFloor2ServerActivation))
+            {
+                ActivateOrUpdateQuest(
+                    QuestFloor2ServerActivation,
+                    "KÍCH HOẠT THẺ TỪ CAO CẤP (CĐ7)\n- Bật 3 tủ Server đúng thứ tự: VÀNG -> XANH -> ĐỎ rồi kích hoạt Thẻ (5s)");
+            }
+        }
+
+        public void OnServerRackStepProgress(int enabledCount)
+        {
+            if (IsQuestCompleted(QuestFloor2ServerActivation)) return;
+            ActivateOrUpdateQuest(
+                QuestFloor2ServerActivation,
+                $"KHỞI ĐỘNG HỆ THỐNG SERVER ({enabledCount}/3)\n- Bật đúng thứ tự: VÀNG (Lưu trữ) -> XANH (Mạng) -> ĐỎ (Xác thực)");
+        }
+
+        public void OnServerSequenceSolved()
+        {
+            if (IsQuestCompleted(QuestFloor2ServerActivation)) return;
+            ActivateOrUpdateQuest(
+                QuestFloor2ServerActivation,
+                "SERVER ĐÃ ĐỒNG BỘ (3/3)\n- Đến Trạm Kích Hoạt trong Phòng Server để nạp Thẻ Từ Cao Cấp (5 giây)");
+        }
+
+        public void OnMasterKeycardActivated()
+        {
+            CompleteQuest(
+                QuestFloor2ServerActivation,
+                "HOÀN THÀNH: Thẻ Từ Cao Cấp đã kích hoạt (CP6) — Tiến xuống Tầng hầm tới Cửa Thoát Hiểm",
+                3.5f);
         }
     }
 }

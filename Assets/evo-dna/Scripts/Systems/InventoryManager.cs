@@ -373,6 +373,28 @@ namespace EvoDNA.Systems
             return false;
         }
 
+        public bool ReplaceItem(string oldItemId, string newItemId, string newDisplayName, ItemCategory newCategory)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (string.Equals(items[i].itemId, oldItemId, StringComparison.OrdinalIgnoreCase))
+                {
+                    items[i] = new InventoryEntry
+                    {
+                        itemId = newItemId,
+                        displayName = newDisplayName,
+                        category = newCategory,
+                        count = 1
+                    };
+                    NotifyChanged();
+                    return true;
+                }
+            }
+
+            AddItem(newItemId, newDisplayName, newCategory, 1);
+            return true;
+        }
+
         public bool ConsumeFirstOfCategory(ItemCategory category)
         {
             for (int i = 0; i < items.Count; i++)

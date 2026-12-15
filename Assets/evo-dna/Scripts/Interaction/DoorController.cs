@@ -28,6 +28,7 @@ namespace EvoDNA.Interaction
         public static bool IsPasscodePopupOpen { get; private set; }
         public static bool IsAnyDoorCapturingInput => ActiveTriggerDoor != null || IsPasscodePopupOpen || CircuitPuzzleUI.IsPuzzleOpen;
         public static bool IsElectricPowerUnlocked { get; private set; }
+        public static bool IsServerRoomLockdownLifted { get; private set; }
         private static int lastDoorInteractFrame = -1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -36,12 +37,22 @@ namespace EvoDNA.Interaction
             ActiveTriggerDoor = null;
             IsPasscodePopupOpen = false;
             IsElectricPowerUnlocked = false;
+            IsServerRoomLockdownLifted = false;
             lastDoorInteractFrame = -1;
         }
 
         public static void SetElectricPowerUnlocked(bool unlocked)
         {
             IsElectricPowerUnlocked = unlocked;
+            if (ActiveTriggerDoor != null)
+            {
+                ActiveTriggerDoor.RefreshDoorPromptUI();
+            }
+        }
+
+        public static void SetServerRoomLockdownLifted(bool lifted)
+        {
+            IsServerRoomLockdownLifted = lifted;
             if (ActiveTriggerDoor != null)
             {
                 ActiveTriggerDoor.RefreshDoorPromptUI();
@@ -73,13 +84,19 @@ namespace EvoDNA.Interaction
         [Tooltip("Các phụ kiện rời (tay nắm cửa, ổ khóa, kính...) sẽ tự động quay/trượt đồng bộ theo cánh cửa này")]
         [SerializeField] private Transform[] attachedParts;
 
-        [Header("4. Cài đặt Mật mã / Thẻ từ / Nguồn điện Cầu Chì")]
+        [Header("4. Cài đặt Mật mã / Thẻ từ / Nguồn điện Cầu Chì / Phong Tỏa Server")]
         [SerializeField] private string correctPasscode = "97805";
+        [SerializeField] private float wrongPasscodeAlarmRadius = 15f;
+        [SerializeField] private string unlockCheckpointLabel = "CP1 - Thoát Phòng Khởi Đầu (97805)";
+        [SerializeField] private bool triggersStartRoomQuest = true;
+        [SerializeField] private bool triggersDirectorOfficeQuest = false;
         [SerializeField] private bool autoPopupOnTriggerEnter = true;
         [SerializeField] private string requiredKeycardId = "keycard_lab";
         [SerializeField] private string requiredKeycardName = "Thẻ Từ Ra Vào";
         [Tooltip("Bật cho các cửa electric_door: Phải phá/sửa Hộp Cầu Chì Tầng 1 thì cửa điện mới hoạt động")]
         [SerializeField] private bool requiresFusePower = false;
+        [Tooltip("Bật cho cửa Phòng Server Tầng 2 (CĐ6): Phải bấm nút Gỡ Phong Tỏa trong Phòng Giám Đốc mới mở được")]
+        [SerializeField] private bool requiresServerLockdownLift = false;
 
         // Runtime cached geometry (scale-safe 1x & 20x)
         private Vector3 closedWorldPos;
@@ -137,7 +154,10 @@ namespace EvoDNA.Interaction
 
         public bool IsOpen => isOpen;
         public bool IsUnlocked => isUnlocked;
-        public bool IsLockedForMonster => (requiresFusePower && !IsElectricPowerUnlocked) || (doorType != DoorType.Normal && !isUnlocked);
+        public bool IsLockedForMonster =>
+            (requiresFusePower && !IsElectricPowerUnlocked) ||
+            (requiresServerLockdownLift && !IsServerRoomLockdownLifted) ||
+            (doorType != DoorType.Normal && !isUnlocked);
 
         public void RestoreFromCheckpoint(bool savedOpen, bool savedUnlocked)
         {
@@ -231,6 +251,27 @@ namespace EvoDNA.Interaction
         public void SetRequiresFusePower(bool requireFuse)
         {
             requiresFusePower = requireFuse;
+        }
+
+        public void ConfigureSprint3PasscodeDoor(string title, string code, float alarmRadius, string cpLabel, bool isDirectorDoor)
+        {
+            doorType = DoorType.Passcode;
+            doorTitle = title;
+            correctPasscode = code;
+            wrongPasscodeAlarmRadius = alarmRadius;
+            unlockCheckpointLabel = cpLabel;
+            triggersStartRoomQuest = !isDirectorDoor;
+            triggersDirectorOfficeQuest = isDirectorDoor;
+            requiresServerLockdownLift = false;
+            autoPopupOnTriggerEnter = false;
+        }
+
+        public void ConfigureServerLockdownDoor(string title = "Cửa Phòng Server (Phong Tỏa)")
+        {
+            doorType = DoorType.Normal;
+            doorTitle = title;
+            requiresServerLockdownLift = true;
+            requiresFusePower = false;
         }
 
         public void ConfigureKeycardDoor(
@@ -684,6 +725,14 @@ namespace EvoDNA.Interaction
                 DNAAbilitySystem dna = cachedPlayer != null ? cachedPlayer.GetComponent<DNAAbilitySystem>() : null;
                 if (dna != null) dna.CancelCloakOnAction();
 
+                if (requiresServerLockdownLift && !IsServerRoomLockdownLifted)
+                {
+                    AudioManager.Instance.PlayDoorLocked(transform.position);
+                    QuestManager.Instance.OnDiscoveredServerLockdownDoor();
+                    GameHUDManager.Instance.ShowNotification("PHÒNG SERVER ĐANG BỊ PHONG TỎA! Hãy vào Phòng Giám Đốc (CĐ6) để bấm nút gỡ phong tỏa.", 3.4f);
+                    return;
+                }
+
                 if (requiresFusePower && !IsElectricPowerUnlocked)
                 {
                     TryOpenFuseCircuitPuzzle();
@@ -739,6 +788,10 @@ namespace EvoDNA.Interaction
             else
             {
                 AudioManager.Instance.PlayDoorLocked(transform.position);
+                if (string.Equals(requiredKeycardId, "keycard_archive", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    QuestManager.Instance.OnDiscoveredArchiveKeycardDoor();
+                }
                 GameHUDManager.Instance.ShowNotification($"Cửa bị khóa! Cần {requiredKeycardName} để mở.", 2.2f);
             }
         }
@@ -808,7 +861,11 @@ namespace EvoDNA.Interaction
             }
 
             string promptText;
-            if (requiresFusePower && !IsElectricPowerUnlocked)
+            if (requiresServerLockdownLift && !IsServerRoomLockdownLifted)
+            {
+                promptText = "Cửa Phòng Server đang PHONG TỎA (Gỡ tại Phòng Giám Đốc)";
+            }
+            else if (requiresFusePower && !IsElectricPowerUnlocked)
             {
                 promptText = HasPlayerFuse(out _)
                     ? "[E] Gắn Hộp Cầu Chì & Giải Đố Mạch Điện"
@@ -1151,7 +1208,14 @@ namespace EvoDNA.Interaction
             IsPasscodePopupOpen = true;
             enteredInput = string.Empty;
 
-            QuestManager.Instance.OnDiscoveredStartRoomPasscodeLock();
+            if (triggersDirectorOfficeQuest)
+            {
+                QuestManager.Instance.OnDiscoveredDirectorPasscodeDoor();
+            }
+            else if (triggersStartRoomQuest)
+            {
+                QuestManager.Instance.OnDiscoveredStartRoomPasscodeLock();
+            }
             GameHUDManager.Instance.SetInteractPrompt(string.Empty);
             GameHUDManager.Instance.OpenPasscodePopup(
                 doorTitle,
@@ -1268,15 +1332,28 @@ namespace EvoDNA.Interaction
                 AudioManager.Instance.PlayKeypadGranted();
                 AudioManager.Instance.PlayDoorToggle(transform.position, motionMode != DoorMotionMode.RotateHinge, true);
                 ClosePasscodePopup();
-                GameHUDManager.Instance.ShowNotification($"Mật mã chính xác ({correctPasscode})! Đã mở {doorTitle} (Đã lưu Checkpoint CP1).", 2.8f);
-                QuestManager.Instance.OnStartRoomUnlocked();
+
+                string cpName = string.IsNullOrEmpty(unlockCheckpointLabel)
+                    ? $"CP - Mở khóa {doorTitle}"
+                    : unlockCheckpointLabel;
+
+                GameHUDManager.Instance.ShowNotification($"Mật mã chính xác ({correctPasscode})! Đã mở {doorTitle} (Đã lưu {cpName}).", 3.0f);
+
+                if (triggersDirectorOfficeQuest)
+                {
+                    QuestManager.Instance.OnDirectorOfficeUnlocked();
+                }
+                else if (triggersStartRoomQuest)
+                {
+                    QuestManager.Instance.OnStartRoomUnlocked();
+                }
 
                 if (cachedPlayer != null)
                 {
                     PlayerHealth ph = cachedPlayer.GetComponent<PlayerHealth>();
                     if (ph != null)
                     {
-                        ph.SaveCheckpoint(cachedPlayer.transform.position, cachedPlayer.transform.rotation, "CP1 - Thoát Phòng Khởi Đầu (97805)", notify: false);
+                        ph.SaveCheckpoint(cachedPlayer.transform.position, cachedPlayer.transform.rotation, cpName, notify: false);
                     }
                 }
             }
@@ -1286,15 +1363,16 @@ namespace EvoDNA.Interaction
                 enteredInput = string.Empty;
                 AudioManager.Instance.PlayKeypadDenied();
 
-                // GDD Bảng 8.3: Nhập sai 3 lần phát còi báo động (bán kính 15m) và khóa bàn phím 10 giây
+                // GDD: Nhập sai 3 lần phát còi báo động (15m cho CĐ1 / 12m cho CĐ5) và khóa bàn phím 10 giây
                 if (wrongPasscodeAttempts >= 3)
                 {
                     wrongPasscodeAttempts = 0;
                     keypadLockoutEndTime = Time.time + 10f;
+                    float alarmRad = Mathf.Max(5f, wrongPasscodeAlarmRadius);
                     AudioManager.Instance.PlayKeypadAlarm3D(transform.position, 10f);
-                    GameEvents.RaiseNoiseEmitted(transform.position, 15f);
+                    GameEvents.RaiseNoiseEmitted(transform.position, alarmRad);
                     ClosePasscodePopup();
-                    GameHUDManager.Instance.ShowNotification("SAI MẬT MÃ 3 LẦN! Còi báo động vang lên (bán kính 15m) — Bàn phím bị khóa 10 giây!", 3.5f);
+                    GameHUDManager.Instance.ShowNotification($"SAI MẬT MÃ 3 LẦN! Còi báo động vang lên (bán kính {alarmRad:0}m) — Bàn phím bị khóa 10 giây!", 3.5f);
                 }
                 else
                 {

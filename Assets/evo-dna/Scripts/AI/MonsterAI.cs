@@ -26,11 +26,19 @@ namespace EvoDNA.AI
     [RequireComponent(typeof(Animator))]
     public class MonsterAI : MonoBehaviour, IInteractable
     {
-        // Cached Animator Hashes (Zero GC)
+        // Cached Animator Hashes & Shader Property IDs (Zero GC)
         private static readonly int SpeedHash = Animator.StringToHash("Speed");
         private static readonly int SwipeAttackHash = Animator.StringToHash("SwipeAttack");
         private static readonly int JumpAttackHash = Animator.StringToHash("JumpAttack");
         private static readonly int IsDeadHash = Animator.StringToHash("IsDead");
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int SurfaceId = Shader.PropertyToID("_Surface");
+        private static readonly int BlendId = Shader.PropertyToID("_Blend");
+        private static readonly int SrcBlendId = Shader.PropertyToID("_SrcBlend");
+        private static readonly int DstBlendId = Shader.PropertyToID("_DstBlend");
+        private static readonly int ZWriteId = Shader.PropertyToID("_ZWrite");
 
         [Header("Monster Classification (GDD)")]
         [SerializeField] private MonsterVariant variant = MonsterVariant.Crawler_Floor1;
@@ -97,8 +105,21 @@ namespace EvoDNA.AI
         private bool isPlayerHidden;
         private bool sawPlayerHide;
         private Vector3 witnessedHidingPos;
+        [Header("Infiltrator Stealth & UV Cloak (GDD Sprint 3.1)")]
+        [SerializeField] private float infiltratorCloakAlpha = 0.07f;
+        [SerializeField] private float infiltratorCctvAlpha = 0.48f;
+        [SerializeField] private float infiltratorFadeSpeed = 4.5f;
+        [SerializeField] private float uvRevealLingerSeconds = 0.65f;
+        [SerializeField] private Color uvRevealEmissionColor = new Color(0.45f, 0.14f, 0.85f, 1f);
+
         private bool isDnaAbsorbed;
         private bool isRevealedByUV;
+        private float uvRevealLingerTimer;
+        private float lastUvRevealAlertTime = -99f;
+        private float currentInfiltratorAlpha = 1f;
+        private readonly List<Material> infiltratorClonedMaterials = new List<Material>(8);
+        private readonly List<Color> infiltratorBaseColors = new List<Color>(8);
+        private bool infiltratorMaterialsReady;
         private float deadFloorY;
         private bool hasDeadFloorY;
         private Light dnaRedGlowLight;
@@ -151,6 +172,25 @@ namespace EvoDNA.AI
             ? MonsterAbilityType.CrawlerDash
             : MonsterAbilityType.InfiltratorCloak;
         public MonsterVariant Variant => variant;
+
+        /// <summary>
+        /// Cấu hình nhanh 1 quái vật (kể cả khi nhân đôi từ Crawler Tầng 1) thành Bóng Ma Sinh Học Tàng Hình (Infiltrator - Sprint 3.1).
+        /// </summary>
+        public void ConfigureAsInfiltrator(float customMaxHealth = 85f)
+        {
+            variant = MonsterVariant.Infiltrator_Floor2;
+            maxHealth = customMaxHealth;
+            currentHealth = customMaxHealth;
+            walkSpeed = 2.25f;
+            chaseSpeed = 5.4f;
+            sightRange = 11.5f;
+            sightAngle = 125f;
+            hearingMultiplier = 1.15f;
+            attackDamage = 28f;
+            attackCooldown = 1.65f;
+            infiltratorCloakAlpha = 0.07f;
+            infiltratorCctvAlpha = 0.48f;
+        }
 
         private void Awake()
         {
@@ -236,6 +276,72 @@ namespace EvoDNA.AI
 
             PickNextPatrolPoint();
             SetupMonster3DIdleAudio();
+            if (variant == MonsterVariant.Infiltrator_Floor2)
+            {
+                InitializeInfiltratorMaterials();
+                currentInfiltratorAlpha = infiltratorCloakAlpha;
+                ApplyInfiltratorVisuals(currentInfiltratorAlpha, false);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            for (int i = 0; i < infiltratorClonedMaterials.Count; i++)
+            {
+                if (infiltratorClonedMaterials[i] != null)
+                {
+                    Destroy(infiltratorClonedMaterials[i]);
+                }
+            }
+            infiltratorClonedMaterials.Clear();
+            infiltratorBaseColors.Clear();
+        }
+
+        private void InitializeInfiltratorMaterials()
+        {
+            if (infiltratorMaterialsReady || meshRenderers == null) return;
+            infiltratorMaterialsReady = true;
+
+            for (int i = 0; i < meshRenderers.Length; i++)
+            {
+                Renderer r = meshRenderers[i];
+                if (r == null) continue;
+
+                Material[] shared = r.sharedMaterials;
+                if (shared == null || shared.Length == 0) continue;
+
+                Material[] instanced = new Material[shared.Length];
+                for (int m = 0; m < shared.Length; m++)
+                {
+                    if (shared[m] == null) continue;
+                    Material mat = new Material(shared[m]);
+                    ConfigureMaterialForGhostTransparency(mat);
+                    instanced[m] = mat;
+
+                    Color baseCol = mat.HasProperty(BaseColorId)
+                        ? mat.GetColor(BaseColorId)
+                        : (mat.HasProperty(ColorId) ? mat.GetColor(ColorId) : Color.white);
+                    infiltratorClonedMaterials.Add(mat);
+                    infiltratorBaseColors.Add(baseCol);
+                }
+
+                r.materials = instanced;
+            }
+        }
+
+        private static void ConfigureMaterialForGhostTransparency(Material mat)
+        {
+            if (mat == null) return;
+
+            if (mat.HasProperty(SurfaceId)) mat.SetFloat(SurfaceId, 1f); // URP Transparent
+            if (mat.HasProperty(BlendId)) mat.SetFloat(BlendId, 0f);     // Alpha blend
+            if (mat.HasProperty(SrcBlendId)) mat.SetFloat(SrcBlendId, (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (mat.HasProperty(DstBlendId)) mat.SetFloat(DstBlendId, (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty(ZWriteId)) mat.SetFloat(ZWriteId, 0f);
+
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
         }
 
         private void SetupMonster3DIdleAudio()
@@ -924,6 +1030,11 @@ namespace EvoDNA.AI
             if (playerHealth != null && !isPlayerHidden)
             {
                 playerHealth.TakeDamage(attackDamage);
+                if (variant == MonsterVariant.Infiltrator_Floor2 && EvoDNA.UI.GameHUDManager.HasInstance)
+                {
+                    // GDD Sprint 3.1: Đòn cào của Infiltrator để lại vệt cào rõ trên màn hình trong 1 giây
+                    EvoDNA.UI.GameHUDManager.Instance.ShowInfiltratorClawMarks(1.0f);
+                }
             }
         }
 
@@ -1380,15 +1491,49 @@ namespace EvoDNA.AI
                 return;
             }
 
-            Vector3 toMonster = (transform.position + Vector3.up * transform.localScale.y) - lightTransform.position;
-            if (toMonster.sqrMagnitude > range * range)
+            float scale = Mathf.Max(0.5f, transform.localScale.y);
+            Vector3 toMonster = (transform.position + Vector3.up * (0.95f * scale)) - lightTransform.position;
+            float distSqr = toMonster.sqrMagnitude;
+            if (distSqr > range * range)
             {
                 isRevealedByUV = false;
                 return;
             }
 
             float angle = Vector3.Angle(lightTransform.forward, toMonster);
-            isRevealedByUV = angle <= spotAngle * 0.6f;
+            bool inCone = angle <= spotAngle * 0.62f;
+            if (inCone)
+            {
+                // Kiểm tra vật cản tường chắn tia đèn UV để không soi xuyên tường
+                float dist = Mathf.Sqrt(distSqr);
+                bool blockedByWall = false;
+                if (dist > 0.2f)
+                {
+                    int hits = Physics.RaycastNonAlloc(lightTransform.position, toMonster / dist, sightHits, dist - 0.15f, ~0, QueryTriggerInteraction.Ignore);
+                    for (int i = 0; i < hits; i++)
+                    {
+                        Collider c = sightHits[i].collider;
+                        if (c == null || c == selfCollider || c.transform.IsChildOf(transform)) continue;
+                        if (playerTransform != null && (c.transform == playerTransform || c.transform.IsChildOf(playerTransform))) continue;
+                        blockedByWall = true;
+                        break;
+                    }
+                }
+
+                if (!blockedByWall)
+                {
+                    if (!isRevealedByUV && uvRevealLingerTimer <= 0f && Time.time - lastUvRevealAlertTime > 4.0f && currentState != MonsterState.Dead)
+                    {
+                        lastUvRevealAlertTime = Time.time;
+                        AudioManager.Instance.PlayMonsterAlert(transform.position, isInfiltrator: true);
+                    }
+                    isRevealedByUV = true;
+                    uvRevealLingerTimer = uvRevealLingerSeconds;
+                    return;
+                }
+            }
+
+            isRevealedByUV = false;
         }
 
         private void UpdateInfiltratorVisibility()
@@ -1398,12 +1543,84 @@ namespace EvoDNA.AI
                 return;
             }
 
-            bool shouldShow = isRevealedByUV || currentState == MonsterState.Attack || currentState == MonsterState.Dead;
-            for (int i = 0; i < meshRenderers.Length; i++)
+            if (!infiltratorMaterialsReady)
             {
-                if (meshRenderers[i] != null)
+                InitializeInfiltratorMaterials();
+            }
+
+            if (!isRevealedByUV && uvRevealLingerTimer > 0f)
+            {
+                uvRevealLingerTimer = Mathf.Max(0f, uvRevealLingerTimer - Time.deltaTime);
+            }
+
+            bool revealedByLight = isRevealedByUV || uvRevealLingerTimer > 0f;
+            bool forceSolid = currentState == MonsterState.Attack || currentState == MonsterState.Dead;
+            bool viewingCctv = SecurityCameraSystem.IsViewingCCTV;
+
+            float targetAlpha;
+            if (revealedByLight || forceSolid)
+            {
+                targetAlpha = 1f;
+            }
+            else if (viewingCctv)
+            {
+                targetAlpha = infiltratorCctvAlpha;
+            }
+            else
+            {
+                targetAlpha = infiltratorCloakAlpha;
+            }
+
+            float dt = currentState == MonsterState.Dead ? 1f : Mathf.Min(1f, Time.deltaTime * infiltratorFadeSpeed);
+            currentInfiltratorAlpha = Mathf.MoveTowards(currentInfiltratorAlpha, targetAlpha, dt);
+
+            ApplyInfiltratorVisuals(currentInfiltratorAlpha, revealedByLight && currentState != MonsterState.Dead);
+        }
+
+        private void ApplyInfiltratorVisuals(float alpha, bool uvGlowActive)
+        {
+            bool castShadows = alpha >= 0.55f;
+            if (meshRenderers != null)
+            {
+                for (int i = 0; i < meshRenderers.Length; i++)
                 {
-                    meshRenderers[i].enabled = shouldShow;
+                    if (meshRenderers[i] != null)
+                    {
+                        meshRenderers[i].enabled = alpha > 0.015f;
+                        meshRenderers[i].shadowCastingMode = castShadows
+                            ? UnityEngine.Rendering.ShadowCastingMode.On
+                            : UnityEngine.Rendering.ShadowCastingMode.Off;
+                    }
+                }
+            }
+
+            for (int i = 0; i < infiltratorClonedMaterials.Count; i++)
+            {
+                Material mat = infiltratorClonedMaterials[i];
+                if (mat == null) continue;
+
+                Color col = infiltratorBaseColors[i];
+                col.a = alpha;
+
+                if (mat.HasProperty(BaseColorId)) mat.SetColor(BaseColorId, col);
+                if (mat.HasProperty(ColorId)) mat.SetColor(ColorId, col);
+
+                if (mat.HasProperty(ZWriteId))
+                {
+                    mat.SetFloat(ZWriteId, alpha >= 0.92f ? 1f : 0f);
+                }
+
+                if (mat.HasProperty(EmissionColorId))
+                {
+                    if (uvGlowActive)
+                    {
+                        mat.EnableKeyword("_EMISSION");
+                        mat.SetColor(EmissionColorId, uvRevealEmissionColor * (alpha * 0.65f));
+                    }
+                    else
+                    {
+                        mat.SetColor(EmissionColorId, Color.black);
+                    }
                 }
             }
         }
@@ -1537,6 +1754,7 @@ namespace EvoDNA.AI
             stateTimer = 0f;
             isPlayerHidden = false;
             isRevealedByUV = false;
+            uvRevealLingerTimer = 0f;
             hasIssuedDestination = false;
             stuckTimer = 0f;
             currentHealth = Mathf.Clamp(savedHp, 0f, maxHealth);
@@ -1589,6 +1807,11 @@ namespace EvoDNA.AI
 
                 transform.rotation = savedRot;
                 lastProgressCheckPos = transform.position;
+                if (variant == MonsterVariant.Infiltrator_Floor2)
+                {
+                    currentInfiltratorAlpha = infiltratorCloakAlpha;
+                    ApplyInfiltratorVisuals(currentInfiltratorAlpha, false);
+                }
                 UpdateInfiltratorVisibility();
 
                 if (idleLoopSource != null && savedActive && !idleLoopSource.isPlaying)
@@ -1610,6 +1833,11 @@ namespace EvoDNA.AI
                 if (dnaRedGlowLight != null)
                 {
                     dnaRedGlowLight.enabled = !savedAbsorbed;
+                }
+                if (variant == MonsterVariant.Infiltrator_Floor2)
+                {
+                    currentInfiltratorAlpha = 1f;
+                    ApplyInfiltratorVisuals(1f, false);
                 }
             }
         }
