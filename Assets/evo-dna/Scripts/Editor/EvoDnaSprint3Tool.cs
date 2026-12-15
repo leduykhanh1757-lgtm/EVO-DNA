@@ -1,9 +1,12 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
+using System.IO;
 using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.SceneManagement;
 using EvoDNA.AI;
 using EvoDNA.Interaction;
 using EvoDNA.Player;
@@ -83,6 +86,23 @@ namespace EvoDNA.EditorTools
             if (GUILayout.Button("Bake NavMesh Toàn Map (Thông Khung Cửa, Đa Tầng)", GUILayout.Height(34)))
             {
                 BakeMultiFloorNavMesh();
+            }
+
+            if (File.Exists(TeammateTempScenePath))
+            {
+                EditorGUILayout.Space(12);
+                EditorGUILayout.LabelField("5. Đồng Bộ Scene Từ Nhánh feature/stage1-environment", EditorStyles.boldLabel);
+                EditorGUILayout.HelpBox(
+                    "Phát hiện file tạm SampleScene_Teammate_Floor2.unity của bạn cùng nhóm. Bấm nút dưới để gộp phần sửa cửa Tầng 2 của bạn ấy vào SampleScene mà KHÔNG mất phần Sprint 3 đã đặt.",
+                    MessageType.Warning);
+                if (GUILayout.Button("Gộp Sửa Cửa Tầng 2 Từ Scene Bạn Làm Vào SampleScene", GUILayout.Height(32)))
+                {
+                    SyncTeammateFloor2DoorsFromTempScene();
+                }
+                if (GUILayout.Button("Xóa File Tạm SampleScene_Teammate_Floor2.unity (Sau Khi Gộp)", GUILayout.Height(24)))
+                {
+                    DeleteTeammateTempScene();
+                }
             }
 
             EditorGUILayout.EndScrollView();
@@ -596,6 +616,241 @@ namespace EvoDNA.EditorTools
             ServerRackInteractable interactable = rack.AddComponent<ServerRackInteractable>();
             interactable.ConfigureNode(role, controller, ledStrip.GetComponent<Renderer>(), ledLight);
             return interactable;
+        }
+
+        // =====================================================================
+        // 5. ĐỒNG BỘ SỬA CỬA TẦNG 2 TỪ SCENE BẠN CÙNG NHÓM (KHÔNG MẤT SPRINT 3)
+        // =====================================================================
+
+        private const string TeammateTempScenePath = "Assets/Scenes/SampleScene_Teammate_Floor2.unity";
+
+        private static void SyncTeammateFloor2DoorsFromTempScene()
+        {
+            if (Application.isPlaying)
+            {
+                Debug.LogWarning("[Sprint 3] Hãy tắt Play Mode trước khi đồng bộ Scene!");
+                return;
+            }
+
+            if (!File.Exists(TeammateTempScenePath))
+            {
+                Debug.LogWarning("[Sprint 3] Không tìm thấy file tạm SampleScene_Teammate_Floor2.unity.");
+                return;
+            }
+
+            Scene mainScene = EditorSceneManager.GetActiveScene();
+            if (!mainScene.IsValid() || !mainScene.path.EndsWith("SampleScene.unity", System.StringComparison.OrdinalIgnoreCase))
+            {
+                Debug.LogError("[Sprint 3] Vui lòng mở SampleScene.unity làm Scene chính trước khi bấm Gộp!");
+                return;
+            }
+
+            Dictionary<string, Transform> mainPathMap = BuildScenePathMap(mainScene);
+            Scene mateScene = EditorSceneManager.OpenScene(TeammateTempScenePath, OpenSceneMode.Additive);
+            if (!mateScene.IsValid())
+            {
+                Debug.LogError("[Sprint 3] Không mở được SampleScene_Teammate_Floor2.unity!");
+                return;
+            }
+
+            int addedDoors = 0;
+            int updatedDoors = 0;
+            int preservedSprint3Doors = 0;
+            List<DoorController> mateDoors = new List<DoorController>(32);
+
+            GameObject[] mateRoots = mateScene.GetRootGameObjects();
+            for (int i = 0; i < mateRoots.Length; i++)
+            {
+                if (mateRoots[i] != null)
+                {
+                    mateDoors.AddRange(mateRoots[i].GetComponentsInChildren<DoorController>(true));
+                }
+            }
+
+            for (int i = 0; i < mateDoors.Count; i++)
+            {
+                DoorController srcDoor = mateDoors[i];
+                if (srcDoor == null) continue;
+
+                string path = GetHierarchyPath(srcDoor.transform);
+                if (!mainPathMap.TryGetValue(path, out Transform dstTrans) || dstTrans == null) continue;
+
+                DoorController dstDoor = dstTrans.GetComponent<DoorController>();
+                bool isNew = false;
+                if (dstDoor == null)
+                {
+                    dstDoor = Undo.AddComponent<DoorController>(dstTrans.gameObject);
+                    isNew = true;
+                    addedDoors++;
+                }
+
+                SerializedObject srcSo = new SerializedObject(srcDoor);
+                SerializedObject dstSo = new SerializedObject(dstDoor);
+
+                bool isCustomSprint3Locked = !isNew && IsCustomSprint3Door(dstSo);
+
+                // Luôn đồng bộ hình học chuyển động cửa (quay/trượt/bản lề/góc mở)
+                CopySerializedProp(srcSo, dstSo, "motionMode");
+                CopySerializedProp(srcSo, dstSo, "flipHingeEdge");
+                CopySerializedProp(srcSo, dstSo, "openAngle");
+                CopySerializedProp(srcSo, dstSo, "slideDirectionSign");
+                CopySerializedProp(srcSo, dstSo, "slideWidthRatio");
+
+                // Chỉ copy phân loại khóa nếu cánh cửa bên SampleScene KHÔNG phải cửa khóa Sprint 3 (CĐ4/CĐ5/CĐ6) của mình
+                if (!isCustomSprint3Locked)
+                {
+                    CopySerializedProp(srcSo, dstSo, "doorType");
+                    CopySerializedProp(srcSo, dstSo, "doorTitle");
+                    CopySerializedProp(srcSo, dstSo, "correctPasscode");
+                    CopySerializedProp(srcSo, dstSo, "requiredKeycardId");
+                    CopySerializedProp(srcSo, dstSo, "requiredKeycardName");
+                    CopySerializedProp(srcSo, dstSo, "requiresFusePower");
+                    updatedDoors++;
+                }
+                else
+                {
+                    preservedSprint3Doors++;
+                }
+
+                // Gắn lại tay nắm rời & cửa đôi nếu bạn ấy có chỉnh
+                CopyMappedTransformArray(srcSo, dstSo, "attachedParts", mainPathMap);
+                SerializedProperty srcPaired = srcSo.FindProperty("pairedDoor");
+                SerializedProperty dstPaired = dstSo.FindProperty("pairedDoor");
+                if (srcPaired != null && dstPaired != null && srcPaired.objectReferenceValue is DoorController matePartner && matePartner != null)
+                {
+                    string partnerPath = GetHierarchyPath(matePartner.transform);
+                    if (mainPathMap.TryGetValue(partnerPath, out Transform dstPartnerTrans) && dstPartnerTrans != null)
+                    {
+                        DoorController dstPartnerDoor = dstPartnerTrans.GetComponent<DoorController>();
+                        if (dstPartnerDoor == null) dstPartnerDoor = Undo.AddComponent<DoorController>(dstPartnerTrans.gameObject);
+                        dstPaired.objectReferenceValue = dstPartnerDoor;
+                    }
+                }
+
+                dstSo.ApplyModifiedPropertiesWithoutUndo();
+                EditorUtility.SetDirty(dstDoor);
+
+                // Đồng bộ cả vị trí/xoay nếu bạn ấy nắn lại khung cánh cửa bị lệch
+                if ((dstTrans.localPosition - srcDoor.transform.localPosition).sqrMagnitude > 0.0001f ||
+                    Quaternion.Angle(dstTrans.localRotation, srcDoor.transform.localRotation) > 0.25f)
+                {
+                    Undo.RecordObject(dstTrans, "Sync Door Transform");
+                    dstTrans.localPosition = srcDoor.transform.localPosition;
+                    dstTrans.localRotation = srcDoor.transform.localRotation;
+                    EditorUtility.SetDirty(dstTrans);
+                }
+            }
+
+            EditorSceneManager.CloseScene(mateScene, removeScene: true);
+            EditorSceneManager.MarkSceneDirty(mainScene);
+
+            Debug.Log(
+                $"[Sprint 3 Sync Hoàn Tất] Đã đồng bộ sửa cửa từ SampleScene_Teammate_Floor2.unity vào SampleScene.unity:\n" +
+                $"   - Cửa mới gắn thêm: {addedDoors}\n" +
+                $"   - Cửa cập nhật góc/bản lề/thông số: {updatedDoors}\n" +
+                $"   - Cửa khóa Sprint 3 (CĐ4/CĐ5/CĐ6) được giữ nguyên khóa: {preservedSprint3Doors}\n" +
+                $"Gợi ý: Kiểm tra lại cửa Tầng 2 -> bấm 'Bake NavMesh Toàn Map' -> Ctrl+S, rồi bấm nút 'Xóa File Tạm' ở dưới!");
+        }
+
+        private static void DeleteTeammateTempScene()
+        {
+            if (Application.isPlaying) return;
+            if (!File.Exists(TeammateTempScenePath)) return;
+
+            AssetDatabase.DeleteAsset(TeammateTempScenePath);
+            AssetDatabase.Refresh();
+            Debug.Log("[Sprint 3] Đã xóa sạch file tạm SampleScene_Teammate_Floor2.unity!");
+        }
+
+        private static bool IsCustomSprint3Door(SerializedObject doorSo)
+        {
+            SerializedProperty codeProp = doorSo.FindProperty("correctPasscode");
+            if (codeProp != null && codeProp.stringValue == "070300") return true;
+
+            SerializedProperty lockdownProp = doorSo.FindProperty("requiresServerLockdownLift");
+            if (lockdownProp != null && lockdownProp.boolValue) return true;
+
+            SerializedProperty keyProp = doorSo.FindProperty("requiredKeycardId");
+            if (keyProp != null && keyProp.stringValue == "keycard_archive") return true;
+
+            SerializedProperty dirQuestProp = doorSo.FindProperty("triggersDirectorOfficeQuest");
+            if (dirQuestProp != null && dirQuestProp.boolValue) return true;
+
+            return false;
+        }
+
+        private static void CopySerializedProp(SerializedObject src, SerializedObject dst, string propName)
+        {
+            SerializedProperty sp = src.FindProperty(propName);
+            SerializedProperty dp = dst.FindProperty(propName);
+            if (sp == null || dp == null || sp.propertyType != dp.propertyType) return;
+
+            switch (sp.propertyType)
+            {
+                case SerializedPropertyType.Integer: dp.intValue = sp.intValue; break;
+                case SerializedPropertyType.Boolean: dp.boolValue = sp.boolValue; break;
+                case SerializedPropertyType.Float: dp.floatValue = sp.floatValue; break;
+                case SerializedPropertyType.String: dp.stringValue = sp.stringValue; break;
+                case SerializedPropertyType.Enum: dp.enumValueIndex = sp.enumValueIndex; break;
+            }
+        }
+
+        private static void CopyMappedTransformArray(SerializedObject src, SerializedObject dst, string propName, Dictionary<string, Transform> mainMap)
+        {
+            SerializedProperty sp = src.FindProperty(propName);
+            SerializedProperty dp = dst.FindProperty(propName);
+            if (sp == null || dp == null || !sp.isArray || sp.arraySize == 0) return;
+
+            List<Transform> mapped = new List<Transform>(sp.arraySize);
+            for (int i = 0; i < sp.arraySize; i++)
+            {
+                Transform t = sp.GetArrayElementAtIndex(i).objectReferenceValue as Transform;
+                if (t == null) continue;
+                if (mainMap.TryGetValue(GetHierarchyPath(t), out Transform dstT) && dstT != null)
+                {
+                    mapped.Add(dstT);
+                }
+            }
+
+            if (mapped.Count > 0)
+            {
+                dp.arraySize = mapped.Count;
+                for (int i = 0; i < mapped.Count; i++)
+                {
+                    dp.GetArrayElementAtIndex(i).objectReferenceValue = mapped[i];
+                }
+            }
+        }
+
+        private static Dictionary<string, Transform> BuildScenePathMap(Scene scene)
+        {
+            Dictionary<string, Transform> map = new Dictionary<string, Transform>(1024);
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                if (roots[i] == null) continue;
+                Transform[] all = roots[i].GetComponentsInChildren<Transform>(true);
+                for (int j = 0; j < all.Length; j++)
+                {
+                    if (all[j] == null) continue;
+                    string p = GetHierarchyPath(all[j]);
+                    if (!map.ContainsKey(p)) map[p] = all[j];
+                }
+            }
+            return map;
+        }
+
+        private static string GetHierarchyPath(Transform target)
+        {
+            if (target == null) return string.Empty;
+            string path = target.name;
+            Transform cur = target.parent;
+            while (cur != null)
+            {
+                path = cur.name + "/" + path;
+                cur = cur.parent;
+            }
+            return path;
         }
     }
 }
