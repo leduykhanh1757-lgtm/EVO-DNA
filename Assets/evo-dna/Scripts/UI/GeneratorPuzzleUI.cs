@@ -1,74 +1,225 @@
-
+using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using TMPro;
 using EvoDNA.Interaction;
 
 namespace EvoDNA.UI
 {
+    /// <summary>
+    /// Scene-based UI for MiniQuest3. The panel, labels, cells and close button
+    /// are authored in the Unity Scene. Wire graphics are generated as child
+    /// Images of each existing cell, following the same visual approach as
+    /// CircuitPuzzleUI (MiniQuest2).
+    /// </summary>
     public class GeneratorPuzzleUI : MonoBehaviour
     {
+        [Header("Scene UI (auto-found by exact hierarchy names if left empty)")]
+        [SerializeField] private GameObject popupRoot;
+        [SerializeField] private TMP_Text progressText;
+        [SerializeField] private TMP_Text statusText;
+        [SerializeField] private Button closeButton;
+        [SerializeField] private Transform puzzleGrid;
+
         [Header("Puzzle")]
         [SerializeField] private GeneratorPuzzle puzzle;
 
-        [Header("Appearance")]
-        [SerializeField] private float cellSize = 65f;
-        [SerializeField] private float cellGap = 7f;
-        [SerializeField] private float lineWidth = 16f;
+        [Header("Wire Appearance")]
+        [SerializeField, Range(4f, 20f)] private float wireThickness = 13f;
+        [SerializeField] private Color cellColor = new Color32(126, 61, 61, 255);
+        [SerializeField] private Color visitedCellColor = new Color32(151, 66, 66, 255);
+        [SerializeField] private Color wireColor = new Color32(255, 43, 43, 255);
+        [SerializeField] private bool showStartOuter = false;
+        [SerializeField] private bool showStartRing = true;
+        [SerializeField] private bool showStartCore = false;
 
-        private readonly Color backgroundColor =
-            new Color32(36, 43, 46, 255);
+        [Header("Completion")]
+        [SerializeField] private float completionDelay = 1.2f;
 
-        private readonly Color normalColor =
-            new Color32(96, 108, 123, 255);
-
-        private readonly Color visitedColor =
-            new Color32(129, 124, 240, 255);
-
-        private readonly Color pathColor =
-            new Color32(179, 188, 255, 255);
-
-        private readonly Color progressColor =
-            new Color32(230, 165, 44, 255);
-
+        private const int GridSize = 4;
+        private readonly CellVisual[,] cells = new CellVisual[GridSize, GridSize];
+        private bool isReady;
         private bool isOpen;
         private bool isDragging;
-
-        // Thời gian chờ trước khi tự động đóng câu đố.
-        private const float completionDelay = 1.2f;
-        private float completionTime = -1f;
-
-        private Rect boardRect;
+        private float completionTimer = -1f;
+        private Action onSolved;
 
         private CursorLockMode previousCursorLock;
         private bool previousCursorVisible;
         private float previousTimeScale;
 
-        private System.Action onSolved;
+        private static Sprite roundedCellSprite;
+        private static Sprite roundedWireSprite;
+        private static Sprite solidCircleSprite;
+        private static Sprite ringCircleSprite;
 
-        private Texture2D roundedTexture;
-        private Texture2D circleTexture;
+        private sealed class CellVisual
+        {
+            public Image background;
+            public Image up;
+            public Image down;
+            public Image left;
+            public Image right;
+            public Image center;
+            public Image startOuter;
+            public Image startRing;
+            public Image startCore;
+        }
 
         public bool IsOpen => isOpen;
+        public bool IsReady => isReady;
 
         private void Awake()
         {
+            // Resolve a same-object reference early, but do not initialize the
+            // scene UI here: GeneratorPuzzle initializes TotalCells in Awake,
+            // and Unity does not guarantee Awake order between components.
             if (puzzle == null)
                 puzzle = GetComponent<GeneratorPuzzle>();
-
-            roundedTexture = CreateShapeTexture(false);
-            circleTexture = CreateShapeTexture(true);
         }
 
-        // Mở câu đố.
-        public void OpenPuzzle(System.Action solvedCallback)
+        private void Start()
         {
-            if (isOpen || puzzle == null)
+            // Start runs after all active scene objects have completed Awake.
+            // This ensures GeneratorPuzzle.TotalCells has already been counted.
+            InitializeSceneUI();
+        }
+
+        private void InitializeSceneUI()
+        {
+            Transform canvas = GameObject.Find("MiniQuest3Canvas")?.transform;
+            if (canvas == null)
+            {
+                Debug.LogError("[GeneratorPuzzleUI] Không tìm thấy MiniQuest3Canvas.");
                 return;
+            }
+
+            if (popupRoot == null)
+                popupRoot = canvas.Find("MiniQuest3Root")?.gameObject;
+            if (popupRoot == null)
+            {
+                Debug.LogError("[GeneratorPuzzleUI] Không tìm thấy MiniQuest3Root.");
+                return;
+            }
+
+            Transform panel = popupRoot.transform.Find("PuzzlePanel");
+            if (panel == null)
+            {
+                Debug.LogError("[GeneratorPuzzleUI] Không tìm thấy PuzzlePanel.");
+                return;
+            }
+
+            if (progressText == null)
+                progressText = FindDescendant(panel, "ProgressText")?.GetComponent<TMP_Text>();
+            if (statusText == null)
+                statusText = FindDescendant(panel, "StatusText")?.GetComponent<TMP_Text>();
+            if (puzzleGrid == null)
+                puzzleGrid = FindDescendant(panel, "PuzzleGrid");
+
+            // CloseButton may be a direct child of MiniQuest3Root rather than
+            // PuzzlePanel (as in the current Scene hierarchy). Search both.
+            if (closeButton == null)
+            {
+                Transform closeTransform = FindDescendant(panel, "CloseButton");
+                if (closeTransform == null)
+                    closeTransform = FindDescendant(popupRoot.transform, "CloseButton");
+                if (closeTransform != null)
+                    closeButton = closeTransform.GetComponent<Button>();
+            }
+
+            if (puzzle == null)
+                puzzle = FindObjectOfType<GeneratorPuzzle>();
+
+            if (progressText == null || statusText == null || closeButton == null || puzzleGrid == null || puzzle == null)
+            {
+                Debug.LogError("[GeneratorPuzzleUI] Thiếu ProgressText, StatusText, CloseButton, PuzzleGrid hoặc GeneratorPuzzle. Kiểm tra Hierarchy/Inspector.");
+                return;
+            }
+
+            EnsureSprites();
+            int foundCells = 0;
+            for (int y = 0; y < GridSize; y++)
+            {
+                for (int x = 0; x < GridSize; x++)
+                {
+                    if (!puzzle.IsValidCell(new Vector2Int(x, y)))
+                        continue;
+
+                    Transform cellTransform = puzzleGrid.Find($"Cell_{x}_{y}");
+                    if (cellTransform == null)
+                    {
+                        Debug.LogError($"[GeneratorPuzzleUI] Không tìm thấy Cell_{x}_{y} trong PuzzleGrid.");
+                        continue;
+                    }
+
+                    Image bg = cellTransform.GetComponent<Image>();
+                    if (bg == null)
+                    {
+                        Debug.LogError($"[GeneratorPuzzleUI] Cell_{x}_{y} chưa có Image component.");
+                        continue;
+                    }
+
+                    bg.raycastTarget = true;
+                    GeneratorCellPointer pointer = cellTransform.GetComponent<GeneratorCellPointer>();
+                    if (pointer == null)
+                        pointer = cellTransform.gameObject.AddComponent<GeneratorCellPointer>();
+                    pointer.Bind(this, x, y);
+
+                    cells[x, y] = BuildCellVisual(cellTransform, bg);
+                    foundCells++;
+                }
+            }
+
+            if (foundCells != puzzle.TotalCells)
+            {
+                Debug.LogError($"[GeneratorPuzzleUI] Tìm thấy {foundCells}/{puzzle.TotalCells} ô. Kiểm tra tên Cell_x_y và ma trận GeneratorPuzzle.");
+                return;
+            }
+
+            closeButton.onClick.RemoveListener(CloseFromButton);
+            closeButton.onClick.AddListener(CloseFromButton);
+
+            puzzle.OnPathChanged -= RefreshVisuals;
+            puzzle.OnPathChanged += RefreshVisuals;
+
+            popupRoot.SetActive(false);
+            isReady = true;
+            RefreshVisuals();
+            Debug.Log("[GeneratorPuzzleUI] MiniQuest3 UI đã liên kết thành công với Scene.");
+        }
+
+        private static Transform FindDescendant(Transform parent, string objectName)
+        {
+            if (parent == null)
+                return null;
+
+            if (parent.name == objectName)
+                return parent;
+
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform found = FindDescendant(parent.GetChild(i), objectName);
+                if (found != null)
+                    return found;
+            }
+
+            return null;
+        }
+
+        public void OpenPuzzle(Action solvedCallback)
+        {
+            if (!isReady || isOpen)
+            {
+                if (!isReady)
+                    Debug.LogError("[GeneratorPuzzleUI] UI chưa sẵn sàng, không thể mở MiniQuest3.");
+                return;
+            }
 
             onSolved = solvedCallback;
-
-            puzzle.ResetPuzzle();
-
-            completionTime = -1f;
+            completionTimer = -1f;
+            isDragging = false;
 
             previousCursorLock = Cursor.lockState;
             previousCursorVisible = Cursor.visible;
@@ -76,14 +227,15 @@ namespace EvoDNA.UI
 
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
-
             Time.timeScale = 0f;
 
-            isDragging = false;
+            popupRoot.SetActive(true);
             isOpen = true;
+            puzzle.ResetPuzzle();
+            SetStatus("Dẫn điện qua toàn bộ các ô", Color.white);
+            RefreshVisuals();
         }
 
-        // Đóng câu đố và khôi phục trạng thái game.
         public void ClosePuzzle()
         {
             if (!isOpen)
@@ -91,446 +243,322 @@ namespace EvoDNA.UI
 
             isOpen = false;
             isDragging = false;
+            if (popupRoot != null)
+                popupRoot.SetActive(false);
 
             Cursor.lockState = previousCursorLock;
             Cursor.visible = previousCursorVisible;
-
             Time.timeScale = previousTimeScale;
-
             onSolved = null;
         }
 
-        private void OnGUI()
-        {
-            if (!isOpen || puzzle == null)
-                return;
-
-            GUI.depth = -100;
-
-            DrawBackground();
-            DrawHeader();
-
-            if (!isOpen)
-                return;
-
-            DrawProgress();
-            DrawBoard();
-
-            if (!puzzle.IsCompleted)
-                HandleMouse();
-
-            if (!isOpen)
-                return;
-
-            DrawFooter();
-
-            // Chờ 1,2 giây trước khi tự động đóng câu đố.
-            if (puzzle.IsCompleted)
-            {
-                if (completionTime < 0f)
-                    completionTime = Time.unscaledTime;
-
-                if (Time.unscaledTime - completionTime
-                    >= completionDelay)
-                {
-                    var callback = onSolved;
-
-                    ClosePuzzle();
-
-                    callback?.Invoke();
-
-                    return;
-                }
-            }
-        }
-
-        // Vẽ nền toàn màn hình.
-        private void DrawBackground()
-        {
-            DrawRect(
-                new Rect(0, 0, Screen.width, Screen.height),
-                backgroundColor);
-        }
-
-        // Tiêu đề và các nút điều khiển.
-        private void DrawHeader()
-        {
-            GUIStyle titleStyle =
-                new GUIStyle(GUI.skin.label);
-
-            titleStyle.fontSize = 30;
-            titleStyle.fontStyle = FontStyle.Bold;
-            titleStyle.alignment = TextAnchor.MiddleCenter;
-            titleStyle.normal.textColor = Color.white;
-
-            GUI.Label(
-                new Rect(0, 25, Screen.width, 50),
-                "POWER CIRCUIT",
-                titleStyle);
-
-            // Ẩn nút Back và Reset khi đã hoàn thành.
-            if (puzzle.IsCompleted)
-                return;
-
-            if (GUI.Button(
-                new Rect(30, 25, 90, 40), "BACK"))
-            {
-                ClosePuzzle();
-            }
-
-            if (GUI.Button(
-                new Rect(Screen.width - 120, 25, 90, 40),
-                "RESET"))
-            {
-                puzzle.ResetPuzzle();
-                isDragging = false;
-            }
-        }
-
-        // Thanh tiến trình số ô đã nối.
-        private void DrawProgress()
-        {
-            float width = Mathf.Min(
-                440f, Screen.width * 0.7f);
-
-            Rect bar = new Rect(
-                (Screen.width - width) / 2f,
-                90f,
-                width,
-                30f);
-
-            DrawRect(bar, normalColor);
-
-            float progress =
-                (float)puzzle.VisitedCells /
-                Mathf.Max(1, puzzle.TotalCells);
-
-            DrawRect(
-                new Rect(
-                    bar.x,
-                    bar.y,
-                    bar.width * progress,
-                    bar.height),
-                progressColor);
-
-            GUIStyle style =
-                new GUIStyle(GUI.skin.label);
-
-            style.fontSize = 20;
-            style.alignment = TextAnchor.MiddleCenter;
-            style.normal.textColor = Color.white;
-
-            GUI.Label(
-                bar,
-                $"{puzzle.VisitedCells}/{puzzle.TotalCells}",
-                style);
-        }
-
-        // Vẽ toàn bộ bàn chơi.
-        private void DrawBoard()
-        {
-            float step = cellSize + cellGap;
-
-            float width =
-                puzzle.Columns * step - cellGap;
-
-            float height =
-                puzzle.Rows * step - cellGap;
-
-            boardRect = new Rect(
-                (Screen.width - width) / 2f,
-                (Screen.height - height) / 2f,
-                width,
-                height);
-
-            for (int y = 0; y < puzzle.Rows; y++)
-            {
-                for (int x = 0; x < puzzle.Columns; x++)
-                {
-                    Vector2Int cell =
-                        new Vector2Int(x, y);
-
-                    if (!puzzle.IsValidCell(cell))
-                        continue;
-
-                    Rect rect = GetCellRect(cell);
-
-                    Color color = puzzle.IsVisited(cell)
-                        ? visitedColor
-                        : normalColor;
-
-                    DrawTexture(
-                        rect, roundedTexture, color);
-                }
-            }
-
-            DrawPath();
-        }
-
-        // Tính vị trí hiển thị của một ô.
-        private Rect GetCellRect(Vector2Int cell)
-        {
-            float step = cellSize + cellGap;
-
-            return new Rect(
-                boardRect.x + cell.x * step,
-                boardRect.y + cell.y * step,
-                cellSize,
-                cellSize);
-        }
-
-        // Vẽ đường nối giữa các ô.
-        private void DrawPath()
-        {
-            var path = puzzle.Path;
-
-            for (int i = 1; i < path.Count; i++)
-            {
-                Vector2 a =
-                    GetCellRect(path[i - 1]).center;
-
-                Vector2 b =
-                    GetCellRect(path[i]).center;
-
-                DrawLine(a, b);
-            }
-
-            // Vẽ các điểm nối tròn.
-            foreach (Vector2Int cell in path)
-            {
-                Vector2 center =
-                    GetCellRect(cell).center;
-
-                DrawCircle(center, lineWidth);
-            }
-
-            // Điểm bắt đầu.
-            Vector2 start =
-                GetCellRect(puzzle.StartCell).center;
-
-            DrawCircle(start, cellSize * 0.55f);
-        }
-
-        // Nhận thao tác giữ và kéo chuột trái.
-        private void HandleMouse()
-        {
-            Event e = Event.current;
-
-            if (e.type == EventType.KeyDown &&
-                e.keyCode == KeyCode.Escape)
-            {
-                ClosePuzzle();
-                e.Use();
-                return;
-            }
-
-            if (puzzle.IsCompleted)
-                return;
-
-            if (e.type == EventType.MouseDown &&
-                e.button == 0)
-            {
-                Vector2Int cell =
-                    GetMouseCell(e.mousePosition);
-
-                Vector2Int last =
-                    puzzle.Path[puzzle.Path.Count - 1];
-
-                if (cell == last)
-                {
-                    isDragging = true;
-                    e.Use();
-                }
-            }
-
-            if (e.type == EventType.MouseDrag &&
-                isDragging)
-            {
-                Vector2Int cell =
-                    GetMouseCell(e.mousePosition);
-
-                puzzle.TryMove(cell);
-
-                e.Use();
-            }
-
-            if (e.type == EventType.MouseUp &&
-                e.button == 0)
-            {
-                isDragging = false;
-            }
-        }
-
-        // Chuyển vị trí chuột thành tọa độ ô.
-        private Vector2Int GetMouseCell(Vector2 mouse)
-        {
-            float step = cellSize + cellGap;
-
-            int x = Mathf.FloorToInt(
-                (mouse.x - boardRect.x) / step);
-
-            int y = Mathf.FloorToInt(
-                (mouse.y - boardRect.y) / step);
-
-            Vector2Int cell = new Vector2Int(x, y);
-
-            if (!puzzle.IsValidCell(cell))
-                return new Vector2Int(-1, -1);
-
-            if (!GetCellRect(cell).Contains(mouse))
-                return new Vector2Int(-1, -1);
-
-            return cell;
-        }
-
-        // Hiển thị hướng dẫn hoặc kết quả.
-        private void DrawFooter()
-        {
-            GUIStyle style =
-                new GUIStyle(GUI.skin.label);
-
-            style.fontSize = 20;
-            style.alignment = TextAnchor.MiddleCenter;
-            style.normal.textColor = Color.white;
-
-            if (puzzle.IsCompleted)
-            {
-                style.fontSize = 28;
-                style.fontStyle = FontStyle.Bold;
-
-                style.normal.textColor =
-                    new Color32(113, 230, 160, 255);
-
-                GUI.Label(
-                    new Rect(
-                        0,
-                        Screen.height - 100,
-                        Screen.width,
-                        40),
-                    "CIRCUIT COMPLETE",
-                    style);
-
-                return;
-            }
-
-            GUI.Label(
-                new Rect(
-                    0,
-                    Screen.height - 100,
-                    Screen.width,
-                    40),
-                "Connect all cells to restore power.",
-                style);
-        }
-
-        private void DrawLine(Vector2 a, Vector2 b)
-        {
-            Rect rect;
-
-            if (Mathf.Approximately(a.y, b.y))
-            {
-                rect = new Rect(
-                    Mathf.Min(a.x, b.x),
-                    a.y - lineWidth / 2f,
-                    Mathf.Abs(a.x - b.x),
-                    lineWidth);
-            }
-            else
-            {
-                rect = new Rect(
-                    a.x - lineWidth / 2f,
-                    Mathf.Min(a.y, b.y),
-                    lineWidth,
-                    Mathf.Abs(a.y - b.y));
-            }
-
-            DrawRect(rect, pathColor);
-        }
-
-        private void DrawCircle(
-            Vector2 center, float diameter)
-        {
-            Rect rect = new Rect(
-                center.x - diameter / 2f,
-                center.y - diameter / 2f,
-                diameter,
-                diameter);
-
-            DrawTexture(rect, circleTexture, pathColor);
-        }
-
-        private void DrawRect(Rect rect, Color color)
-        {
-            DrawTexture(
-                rect, Texture2D.whiteTexture, color);
-        }
-
-        private void DrawTexture(
-            Rect rect, Texture2D texture, Color color)
-        {
-            Color previousColor = GUI.color;
-
-            GUI.color = color;
-
-            GUI.DrawTexture(rect, texture);
-
-            GUI.color = previousColor;
-        }
-
-        // Tạo texture ô bo góc hoặc hình tròn.
-        private Texture2D CreateShapeTexture(bool circle)
-        {
-            int size = 64;
-
-            Texture2D texture =
-                new Texture2D(
-                    size, size, TextureFormat.RGBA32, false);
-
-            float radius = circle ? 31f : 8f;
-
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = Mathf.Max(
-                        Mathf.Abs(x - 31.5f) -
-                        (31.5f - radius), 0f);
-
-                    float dy = Mathf.Max(
-                        Mathf.Abs(y - 31.5f) -
-                        (31.5f - radius), 0f);
-
-                    float distance =
-                        Mathf.Sqrt(dx * dx + dy * dy);
-
-                    float alpha =
-                        Mathf.Clamp01(radius - distance + 0.5f);
-
-                    texture.SetPixel(
-                        x, y, new Color(1, 1, 1, alpha));
-                }
-            }
-
-            texture.Apply();
-
-            texture.filterMode = FilterMode.Bilinear;
-            texture.wrapMode = TextureWrapMode.Clamp;
-
-            return texture;
-        }
-
-        private void OnDisable()
+        private void CloseFromButton()
         {
             ClosePuzzle();
         }
 
+        private void Update()
+        {
+            if (!isOpen)
+                return;
+
+            if (KeyboardEscapePressed())
+            {
+                ClosePuzzle();
+                return;
+            }
+
+            if (puzzle != null && puzzle.IsCompleted)
+            {
+                if (completionTimer < 0f)
+                {
+                    completionTimer = Time.unscaledTime;
+                    SetStatus("ĐÃ KHÔI PHỤC NGUỒN ĐIỆN!", new Color32(124, 230, 138, 255));
+                }
+
+                if (Time.unscaledTime - completionTimer >= completionDelay)
+                {
+                    Action callback = onSolved;
+                    ClosePuzzle();
+                    callback?.Invoke();
+                }
+            }
+        }
+
+        private bool KeyboardEscapePressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.escapeKey.wasPressedThisFrame)
+                return true;
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (Input.GetKeyDown(KeyCode.Escape))
+                return true;
+#endif
+            return false;
+        }
+
+        internal void HandleCellPointerDown(int x, int y, PointerEventData.InputButton button)
+        {
+            if (!isOpen || puzzle == null || puzzle.IsCompleted || button != PointerEventData.InputButton.Left)
+                return;
+
+            if (puzzle.Path.Count > 0 && puzzle.Path[puzzle.Path.Count - 1] == new Vector2Int(x, y))
+                isDragging = true;
+        }
+
+        internal void HandleCellPointerEnter(int x, int y)
+        {
+            if (!isOpen || !isDragging || puzzle == null || puzzle.IsCompleted)
+                return;
+
+            bool moved = puzzle.TryMove(new Vector2Int(x, y));
+            if (moved)
+            {
+                SetStatus("Dẫn điện qua toàn bộ các ô", Color.white);
+                UpdateProgress();
+            }
+        }
+
+        internal void HandleCellPointerUp(PointerEventData.InputButton button)
+        {
+            if (button == PointerEventData.InputButton.Left)
+                isDragging = false;
+        }
+
+        private void RefreshVisuals()
+        {
+            if (puzzle == null)
+                return;
+
+            UpdateProgress();
+            for (int y = 0; y < GridSize; y++)
+            {
+                for (int x = 0; x < GridSize; x++)
+                {
+                    CellVisual visual = cells[x, y];
+                    if (visual == null)
+                        continue;
+
+                    Vector2Int pos = new Vector2Int(x, y);
+                    bool visited = puzzle.IsVisited(pos);
+                    visual.background.color = visited ? visitedCellColor : cellColor;
+
+                    // GeneratorPuzzle coordinates use row indices (y increases downward).
+                    // Unity UI's local Y increases upward, so invert only the visual
+                    // up/down lookup. TryMove and all puzzle rules remain unchanged.
+                    bool hasUp = IsPathNeighbor(pos, Vector2Int.down);
+                    bool hasDown = IsPathNeighbor(pos, Vector2Int.up);
+                    bool hasLeft = IsPathNeighbor(pos, Vector2Int.left);
+                    bool hasRight = IsPathNeighbor(pos, Vector2Int.right);
+
+                    visual.up.enabled = hasUp;
+                    visual.down.enabled = hasDown;
+                    visual.left.enabled = hasLeft;
+                    visual.right.enabled = hasRight;
+                    visual.center.enabled = visited && (hasUp || hasDown || hasLeft || hasRight);
+
+                    bool isStart = pos == puzzle.StartCell;
+                    visual.startOuter.enabled = isStart && showStartOuter;
+                    visual.startRing.enabled = isStart && showStartRing;
+                    visual.startCore.enabled = isStart && showStartCore;
+                }
+            }
+        }
+
+        private bool IsPathNeighbor(Vector2Int cell, Vector2Int direction)
+        {
+            IReadOnlyList<Vector2Int> path = puzzle.Path;
+            for (int i = 0; i < path.Count; i++)
+            {
+                if (path[i] != cell)
+                    continue;
+                if (i > 0 && path[i - 1] == cell + direction)
+                    return true;
+                if (i < path.Count - 1 && path[i + 1] == cell + direction)
+                    return true;
+            }
+            return false;
+        }
+
+        private void UpdateProgress()
+        {
+            if (progressText != null && puzzle != null)
+                progressText.text = $"Đã nối thông: {puzzle.VisitedCells}/{puzzle.TotalCells} mạch";
+        }
+
+        private void SetStatus(string message, Color color)
+        {
+            if (statusText == null)
+                return;
+            statusText.text = message;
+            statusText.color = color;
+        }
+
+        private CellVisual BuildCellVisual(Transform cellTransform, Image bg)
+        {
+            RectTransform rt = cellTransform as RectTransform;
+            float size = rt != null ? Mathf.Min(rt.rect.width, rt.rect.height) : 63f;
+            float half = size * 0.5f;
+            float thickness = Mathf.Min(wireThickness, size * 0.28f);
+
+            bg.sprite = roundedCellSprite;
+            bg.type = Image.Type.Simple;
+            bg.color = cellColor;
+
+            Image up = CreateImage(cellTransform, "WireUp", new Vector2(0f, half * 0.5f), new Vector2(thickness, half + 2f), roundedWireSprite);
+            Image down = CreateImage(cellTransform, "WireDown", new Vector2(0f, -half * 0.5f), new Vector2(thickness, half + 2f), roundedWireSprite);
+            Image left = CreateImage(cellTransform, "WireLeft", new Vector2(-half * 0.5f, 0f), new Vector2(half + 2f, thickness), roundedWireSprite);
+            Image right = CreateImage(cellTransform, "WireRight", new Vector2(half * 0.5f, 0f), new Vector2(half + 2f, thickness), roundedWireSprite);
+            Image center = CreateImage(cellTransform, "WireCenter", Vector2.zero, new Vector2(thickness, thickness), solidCircleSprite);
+            Image outer = CreateImage(cellTransform, "StartOuter", Vector2.zero, new Vector2(size * 0.76f, size * 0.76f), solidCircleSprite);
+            Image ring = CreateImage(cellTransform, "StartRing", Vector2.zero, new Vector2(size * 0.68f, size * 0.68f), ringCircleSprite);
+            Image core = CreateImage(cellTransform, "StartCore", Vector2.zero, new Vector2(size * 0.23f, size * 0.23f), solidCircleSprite);
+
+            foreach (Image img in new[] { up, down, left, right, center, outer, ring, core })
+                img.color = wireColor;
+
+            outer.color = new Color32(255, 43, 43, 255);
+            ring.color = new Color32(255, 43, 43, 255);
+            core.color = new Color32(255, 43, 43, 255);
+
+            return new CellVisual
+            {
+                background = bg,
+                up = up,
+                down = down,
+                left = left,
+                right = right,
+                center = center,
+                startOuter = outer,
+                startRing = ring,
+                startCore = core
+            };
+        }
+
+        private static Image CreateImage(Transform parent, string objectName, Vector2 position, Vector2 size, Sprite sprite)
+        {
+            Transform existing = parent.Find(objectName);
+            Image image = existing != null ? existing.GetComponent<Image>() : null;
+            if (image == null)
+            {
+                GameObject go = new GameObject(objectName, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+                go.transform.SetParent(parent, false);
+                image = go.GetComponent<Image>();
+            }
+
+            RectTransform rt = image.rectTransform;
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = position;
+            rt.sizeDelta = size;
+            image.sprite = sprite;
+            image.type = Image.Type.Simple;
+            image.raycastTarget = false;
+            image.enabled = false;
+            image.transform.SetAsLastSibling();
+            return image;
+        }
+
+        private static void EnsureSprites()
+        {
+            if (roundedCellSprite != null)
+                return;
+            roundedCellSprite = CreateRoundedRectSprite(64, 64, 9);
+            roundedWireSprite = CreateRoundedRectSprite(64, 32, 15);
+            solidCircleSprite = CreateCircleSprite(64, false);
+            ringCircleSprite = CreateCircleSprite(64, true);
+        }
+
+        private static Sprite CreateRoundedRectSprite(int width, int height, int radius)
+        {
+            Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            texture.name = "GeneratorPuzzleRounded_Runtime";
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.filterMode = FilterMode.Bilinear;
+            Color32[] pixels = new Color32[width * height];
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                float cx = Mathf.Clamp(x, radius, width - 1 - radius);
+                float cy = Mathf.Clamp(y, radius, height - 1 - radius);
+                float dx = x - cx;
+                float dy = y - cy;
+                bool inside = dx * dx + dy * dy <= radius * radius;
+                pixels[y * width + x] = inside ? new Color32(255, 255, 255, 255) : new Color32(255, 255, 255, 0);
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        private static Sprite CreateCircleSprite(int size, bool ring)
+        {
+            Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            texture.name = ring ? "GeneratorPuzzleRing_Runtime" : "GeneratorPuzzleCircle_Runtime";
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.filterMode = FilterMode.Bilinear;
+            Color32[] pixels = new Color32[size * size];
+            float center = (size - 1) * 0.5f;
+            float outerRadius = size * 0.48f;
+            float innerRadius = size * 0.34f;
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x - center;
+                float dy = y - center;
+                float distance = Mathf.Sqrt(dx * dx + dy * dy);
+                bool inside = distance <= outerRadius && (!ring || distance >= innerRadius);
+                pixels[y * size + x] = inside ? new Color32(255, 255, 255, 255) : new Color32(255, 255, 255, 0);
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        private void OnDisable()
+        {
+            if (isOpen)
+                ClosePuzzle();
+        }
+
         private void OnDestroy()
         {
-            if (roundedTexture != null)
-                Destroy(roundedTexture);
+            if (puzzle != null)
+                puzzle.OnPathChanged -= RefreshVisuals;
+        }
+    }
 
-            if (circleTexture != null)
-                Destroy(circleTexture);
+    internal sealed class GeneratorCellPointer : MonoBehaviour, IPointerDownHandler, IPointerEnterHandler, IPointerUpHandler
+    {
+        private GeneratorPuzzleUI owner;
+        private int x;
+        private int y;
+
+        public void Bind(GeneratorPuzzleUI puzzleOwner, int cellX, int cellY)
+        {
+            owner = puzzleOwner;
+            x = cellX;
+            y = cellY;
+        }
+
+        public void OnPointerDown(PointerEventData eventData)
+        {
+            if (owner != null)
+                owner.HandleCellPointerDown(x, y, eventData.button);
+        }
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            if (owner != null)
+                owner.HandleCellPointerEnter(x, y);
+        }
+
+        public void OnPointerUp(PointerEventData eventData)
+        {
+            if (owner != null)
+                owner.HandleCellPointerUp(eventData.button);
         }
     }
 }

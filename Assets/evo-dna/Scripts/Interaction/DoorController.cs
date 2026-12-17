@@ -1378,7 +1378,7 @@ namespace EvoDNA.Interaction
                 {
                     GameHUDManager.Instance.UpdatePasscodeDisplay(
                         enteredInput,
-                        $"SAI MẬT MÃ! ({wrongPasscodeAttempts}/3 lần — Sai 3 lần sẽ báo động)",
+                        $"SAI MẬT MÃ!\n{wrongPasscodeAttempts}/3 lần - Sai 3 lần sẽ báo động",
                         new Color(1f, 0.35f, 0.35f, 1f));
                 }
             }

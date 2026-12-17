@@ -41,6 +41,7 @@ namespace EvoDNA.Systems
         public string documentId;
         public string title;
         public string content;
+        public Sprite previewImage;
     }
 
     public class InventoryManager : MonoBehaviour
@@ -117,12 +118,19 @@ namespace EvoDNA.Systems
             return items.Count < MaxHotbarSlots;
         }
 
-        public void AddItem(string itemId, string displayName, ItemCategory category, int amount = 1)
+        public bool AddItem(string itemId, string displayName, ItemCategory category, int amount = 1)
         {
             if (!CanAddItem(itemId, category, amount))
             {
-                GameHUDManager.Instance.ShowNotification("Hành trang đã đầy hoặc đạt giới hạn vật phẩm này!", 2.2f);
-                return;
+                if (category == ItemCategory.Battery)
+                {
+                    GameHUDManager.Instance.ShowNotification("Túi đồ đã có tối đa 3 viên pin!", 2.0f);
+                }
+                else
+                {
+                    GameHUDManager.Instance.ShowNotification("Hành trang đã đầy hoặc đạt giới hạn vật phẩm này!", 2.2f);
+                }
+                return false;
             }
 
             if (category == ItemCategory.Medkit && playerHealth != null)
@@ -162,7 +170,7 @@ namespace EvoDNA.Systems
                     updated.count += amount;
                     items[i] = updated;
                     NotifyChanged();
-                    return;
+                    return true;
                 }
             }
 
@@ -174,9 +182,10 @@ namespace EvoDNA.Systems
                 count = amount
             });
             NotifyChanged();
+            return true;
         }
 
-        public void AddDocument(string docId, string title, string content)
+        public void AddDocument(string docId, string title, string content, Sprite previewImage = null)
         {
             if (string.IsNullOrEmpty(docId)) return;
 
@@ -184,6 +193,13 @@ namespace EvoDNA.Systems
             {
                 if (string.Equals(documents[i].documentId, docId, StringComparison.OrdinalIgnoreCase))
                 {
+                    if (previewImage != null && documents[i].previewImage == null)
+                    {
+                        CollectedDocument updated = documents[i];
+                        updated.previewImage = previewImage;
+                        documents[i] = updated;
+                        NotifyChanged();
+                    }
                     return;
                 }
             }
@@ -192,7 +208,8 @@ namespace EvoDNA.Systems
             {
                 documentId = docId,
                 title = title,
-                content = content
+                content = content,
+                previewImage = previewImage
             });
 
             GameEvents.RaiseDocumentCollected(docId, title);

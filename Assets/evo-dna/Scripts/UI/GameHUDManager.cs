@@ -4,9 +4,11 @@ using System.Reflection;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.SceneManagement;
 using UnityEngine.Video;
+using TMPro;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -19,10 +21,10 @@ using EvoDNA.Interaction;
 namespace EvoDNA.UI
 {
     /// <summary>
-    /// Hệ thống UI tập trung duy nhất trên Canvas (GDD Mục 5 - Zero-GC):
+    /// Bộ điều phối UI gameplay: bind các HUD đã thiết kế trong Scene và quản lý popup/game flow còn dùng code:
     /// - Luồng màn hình: Main Menu, Pause Menu (Esc), Settings, Game Over.
     /// - HUD: Thanh máu & Stamina (dưới trái), Thanh hành trang 9 ô [1-9] (giữa dưới),
-    ///   Vũ khí + Ô năng lực DNA [X] + Pin đèn pin (dưới phải), Mắt phát hiện & Thanh tiến trình (giữa),
+    ///   Vũ khí (Scene) + Ô năng lực DNA [X] (code) + Pin đèn pin (Scene, dưới phải), Mắt phát hiện & Thanh tiến trình (giữa),
     ///   Mục tiêu tự ẩn (trên trái), Nút Hướng dẫn & Túi đồ/Tài liệu (trên phải).
     /// - Popups: Đọc Tài liệu, Xác nhận ghi đè DNA, Mật mã, Giải đố Mạch Cầu Chì 5x5, Hướng dẫn.
     /// </summary>
@@ -84,7 +86,7 @@ namespace EvoDNA.UI
 
         // Center Crosshair, Detection Eye, Action Progress, Prompt & Notifications
         private GameObject promptPanel;
-        private Text promptText;
+        private Component promptText;
         private string lastPromptValue = string.Empty;
 
         private GameObject detectionEyePanel;
@@ -93,17 +95,21 @@ namespace EvoDNA.UI
         private int lastAlertLevel = -1;
 
         private GameObject actionProgressPanel;
-        private Text actionProgressLabel;
+        private Component actionProgressLabel;
         private Image actionProgressFill;
 
         private GameObject notificationPanel;
-        private Text notificationText;
+        private Component notificationText;
         private float notificationTimer;
         private string lastNotificationValue = string.Empty;
 
-        // Bottom-Left: HP & Stamina Bars (GDD Table 5.1)
+        // Crosshair được thiết kế sẵn trong GameplayHUD_Canvas của Scene.
+        private Image sceneCrosshairImage;
+
+        // Bottom-Left: HP & Stamina Bars được bind từ GameplayHUD_Canvas trong Scene.
         private Image hpFillBar;
-        private Text hpValueText;
+        // Dùng Component để hỗ trợ cả Legacy Text và TextMeshProUGUI.
+        private Component hpValueText;
         private Image staminaFillBar;
         private float cachedHpRatio = 1f;
 
@@ -112,12 +118,17 @@ namespace EvoDNA.UI
         private readonly Image[] hotbarSlotIcons = new Image[9];
         // Hỗ trợ cả TextMeshProUGUI và Legacy Text trong UI thiết kế sẵn.
         private readonly Component[] hotbarSlotTexts = new Component[9];
+        // Nhãn viết tắt dự phòng khi vật phẩm chưa được gán Sprite PNG.
+        private readonly Text[] hotbarFallbackLabels = new Text[9];
         private readonly string[] hotbarSlotItemIds = new string[9];
         private bool usingSceneHotbar;
 
         [Serializable]
         private class HotbarIconMapping
         {
+            [Tooltip("Nhập Item ID chính xác để gán icon riêng cho từng vật phẩm. Để trống nếu muốn dùng mapping chung theo Category.")]
+            public string itemId;
+            [Tooltip("Category dùng làm icon dự phòng khi Item ID không có mapping riêng.")]
             public ItemCategory category;
             public Sprite sprite;
         }
@@ -139,7 +150,7 @@ namespace EvoDNA.UI
 
         // Bottom-Right: Weapon HUD, DNA Ability Slot [X], and Flashlight Battery HUD
         private GameObject weaponPanel;
-        private Text weaponText;
+        private Component weaponText;
         private string lastWeaponValue = string.Empty;
 
         private GameObject abilityPanel;
@@ -149,7 +160,9 @@ namespace EvoDNA.UI
 
         private GameObject batteryPanel;
         private readonly Image[] batteryBars = new Image[4];
-        private Text batteryReserveText;
+        // Lưu màu thiết kế trong Inspector để code không tự đổi màu pin đang hoạt động.
+        private readonly Color[] batteryBarOriginalColors = new Color[4];
+        private Component batteryReserveText;
         private FlashlightBattery boundBattery;
         private FlashlightController boundFlashlight;
         private int lastBatteryBarCount = -1;
@@ -157,12 +170,12 @@ namespace EvoDNA.UI
 
         // Top-left Objective HUD
         private GameObject objectivePanel;
-        private Text objectiveText;
+        private Component objectiveText;
         private string lastObjectiveValue = string.Empty;
         private float objectiveAutoHideTimer;
 
         // Top-right HUD buttons + Extended Inventory / Documents Popup
-        private Text bagBadgeText;
+        private Component bagBadgeText;
         private GameObject inventoryPopupRoot;
         private GameObject itemsTabContainer;
         private GameObject docsTabContainer;
@@ -176,10 +189,44 @@ namespace EvoDNA.UI
         private readonly List<GameObject> docSlotObjects = new List<GameObject>(8);
         private readonly List<Text> docSlotLabels = new List<Text>(8);
 
+        // Inventory UI được dựng trực tiếp trong Scene (không tạo popup trùng bằng code).
+        private Transform sceneInventoryCanvas;
+        private Transform sceneHotbarRoot;
+        private readonly List<GameObject> sceneInventorySlots = new List<GameObject>(9);
+        private readonly List<Image> sceneInventorySlotIcons = new List<Image>(9);
+        private readonly List<Component> sceneInventorySlotCounts = new List<Component>(9);
+        private readonly List<Image> sceneInventorySelectionBorders = new List<Image>(9);
+        private Component sceneItemNameText;
+        private Component sceneItemQuantityText;
+        private Component sceneItemDescriptionText;
+        private Image sceneItemPreviewImage;
+        private readonly List<Button> sceneInventorySlotButtons = new List<Button>(9);
+        private bool showingDocumentsTab;
+        private int selectedInventoryDetailIndex = -1;
+        private int selectedDocumentDetailIndex = -1;
+        private readonly List<GameObject> sceneHudObjectsHiddenForInventory = new List<GameObject>();
+
+        // Lưu nguyên trạng thái thiết kế của hai tab trong Scene để hoán đổi,
+        // không tự đặt lại font size, font style, màu hoặc kích thước.
+        private class InventoryTabVisualState
+        {
+            public Sprite sprite;
+            public Color imageColor;
+            public Vector2 sizeDelta;
+            public Vector2 anchoredPosition;
+            public Color textColor;
+            public FontStyles textStyle;
+        }
+        private InventoryTabVisualState resourcesTabVisual;
+        private InventoryTabVisualState documentsTabVisual;
+
         // Popups: Document Viewer, Confirm Dialog, Help Guide, Circuit Puzzle, Passcode
         private GameObject documentViewerRoot;
-        private Text docViewerTitleText;
-        private Text docViewerBodyText;
+        private TMP_Text docViewerTitleText;
+        private Text docViewerBodyText; // Optional fallback for text-only documents; not created by this UI.
+        private Image docViewerImage;
+        private TMP_Text docViewerHintText;
+        private bool documentViewerReturnToInventory;
 
         private GameObject confirmDialogRoot;
         private Text confirmTitleText;
@@ -220,6 +267,9 @@ namespace EvoDNA.UI
         private GameObject sceneMainMenuCanvas;
         private GameObject sceneSettingsCanvas;
         private GameObject gameplayHudRoot;
+        private GameObject sceneGameplayHudCanvas;
+        // Game Over được thiết kế trực tiếp trong Scene; không dựng popup Game Over bằng code.
+        private GameObject sceneGameOverCanvas;
         private GameObject pauseMenuRoot;
         private GameObject newGameConfirmPopupRoot;
         private GameObject resetSettingsConfirmPopupRoot;
@@ -254,13 +304,10 @@ namespace EvoDNA.UI
         private InventoryManager boundInventory;
         private InteractionRaycast boundInteraction;
 
-        // Passcode Popup UI
+        // Passcode Popup UI - bind trực tiếp Canvas MiniQuest1Canvas được thiết kế trong Scene.
         private GameObject passcodePopupRoot;
-        private Text passcodeTitleText;
-        private Text passcodeSubtitleText;
-        private Image passcodeLedImage;
-        private Text passcodeStatusText;
-        private Text passcodeScreenText;
+        private readonly TMP_Text[] passcodeDigitTexts = new TMP_Text[5];
+        private TMP_Text passcodeStatusText;
         private Action<char> onDigitClicked;
         private Action onClearClicked;
         private Action onSubmitClicked;
@@ -286,6 +333,8 @@ namespace EvoDNA.UI
             instance = this;
             sceneMainMenuCanvas = FindMainMenuCanvas();
             sceneSettingsCanvas = FindSceneSettingsCanvas();
+            Transform sceneHud = FindSceneTransformByName("GameplayHUD_Canvas");
+            sceneGameplayHudCanvas = sceneHud != null ? sceneHud.gameObject : null;
             if (sceneSettingsCanvas != null) sceneSettingsCanvas.SetActive(false);
             BuildHUDCanvas();
             BuildResetSettingsConfirmPopup();
@@ -352,6 +401,14 @@ namespace EvoDNA.UI
 
         private void Update()
         {
+            // Đóng riêng trình xem tài liệu bằng ESC; không đóng nhầm các popup khác hoặc bật Pause Menu cùng frame.
+            if (documentViewerRoot != null && documentViewerRoot.activeSelf &&
+                Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+            {
+                GameFlowManager.ConsumeEscapeThisFrame();
+                CloseDocumentViewer();
+            }
+
             // Vệt cào màn hình 1 giây khi trúng đòn của Quái Tàng Hình Infiltrator (Sprint 3.1)
             if (clawSlashTimer > 0f && clawSlashOverlayImage != null)
             {
@@ -407,8 +464,9 @@ namespace EvoDNA.UI
             // Nhấp nháy thanh máu đỏ khi HP <= 30 (GDD Bảng 5.1)
             if (hpFillBar != null && cachedHpRatio <= 0.30f && cachedHpRatio > 0f)
             {
-                float pulse = 0.65f + Mathf.Sin(Time.unscaledTime * 7f) * 0.35f;
-                hpFillBar.color = new Color(0.95f * pulse, 0.14f, 0.14f, 1f);
+                // Giữ nguyên màu đỏ/gradient gốc của sprite, chỉ giảm độ sáng để nhấp nháy.
+                float pulse = 0.55f + Mathf.Sin(Time.unscaledTime * 7f) * 0.45f;
+                hpFillBar.color = new Color(pulse, pulse, pulse, 1f);
             }
 
             UpdateBatteryHUD();
@@ -420,18 +478,11 @@ namespace EvoDNA.UI
             if (hpFillBar == null || hpValueText == null) return;
             cachedHpRatio = maxHp > 0.01f ? Mathf.Clamp01(currentHp / maxHp) : 0f;
             hpFillBar.rectTransform.anchorMax = new Vector2(cachedHpRatio, 1f);
-            hpValueText.text = $"HP  {Mathf.CeilToInt(currentHp)} / {Mathf.RoundToInt(maxHp)}";
+            SetComponentText(hpValueText, $"HP {Mathf.CeilToInt(currentHp)}/{Mathf.RoundToInt(maxHp)}");
 
-            if (cachedHpRatio > 0.30f)
-            {
-                hpFillBar.color = cachedHpRatio > 0.6f
-                    ? new Color(0.22f, 0.78f, 0.42f, 1f)
-                    : new Color(0.92f, 0.62f, 0.18f, 1f);
-            }
-            else
-            {
-                hpFillBar.color = new Color(0.92f, 0.16f, 0.16f, 1f);
-            }
+            // HP luôn dùng màu gốc của sprite blood (không tint xanh/cam).
+            // Hiệu ứng nhấp nháy khi HP <= 30% được xử lý trong Update().
+            hpFillBar.color = Color.white;
         }
 
         private void HandleStaminaChanged(float currentStamina, float maxStamina)
@@ -439,6 +490,14 @@ namespace EvoDNA.UI
             if (staminaFillBar == null) return;
             float ratio = maxStamina > 0.01f ? Mathf.Clamp01(currentStamina / maxStamina) : 0f;
             staminaFillBar.rectTransform.anchorMax = new Vector2(ratio, 1f);
+
+            // Stamina: xanh khi >60%, cam khi >30%, đỏ khi <=30%.
+            if (ratio > 0.60f)
+                staminaFillBar.color = new Color(0.13f, 0.77f, 0.37f, 1f); // #21C45E
+            else if (ratio > 0.30f)
+                staminaFillBar.color = new Color(0.96f, 0.62f, 0.04f, 1f); // #F59E0B
+            else
+                staminaFillBar.color = new Color(0.94f, 0.27f, 0.27f, 1f); // #EF4545
         }
 
         private void UpdateDetectionEyeHUD()
@@ -521,8 +580,9 @@ namespace EvoDNA.UI
 
             if (visible)
             {
-                actionProgressLabel.text = label;
-                actionProgressFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(normalizedProgress), 1f);
+                SetComponentText(actionProgressLabel, label);
+                if (actionProgressFill != null)
+                    actionProgressFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(normalizedProgress), 1f);
             }
         }
 
@@ -659,13 +719,13 @@ namespace EvoDNA.UI
 
             if (sceneMainMenuCanvas == null) return;
 
-            // Mở khóa nút Tiếp tục (Btn_Continue) khi đã có ít nhất 1 khe lưu JSON (SaveManager)
+            // Gắn nút Tiếp tục (Btn_Continue) với Popup chọn 3 Khe Lưu JSON bền vững (Sprint 2.1)
             Transform continueButtonTransform =
                 FindChildRecursive(sceneMainMenuCanvas.transform, "Btn_Continue");
             if (continueButtonTransform != null)
             {
                 sceneContinueButtonObj = continueButtonTransform.gameObject;
-                Button contBtn = continueButtonTransform.GetComponent<Button>();
+                Button contBtn = sceneContinueButtonObj.GetComponent<Button>();
                 if (contBtn != null)
                 {
                     contBtn.onClick = new Button.ButtonClickedEvent();
@@ -826,6 +886,7 @@ namespace EvoDNA.UI
 
             // HUD gameplay chỉ tồn tại khi thực sự đang chơi. Main Menu, Settings, Pause và Game Over không có HUD.
             if (gameplayHudRoot != null) gameplayHudRoot.SetActive(showGameplayHud);
+            if (sceneGameplayHudCanvas != null) sceneGameplayHudCanvas.SetActive(showGameplayHud);
 
             if (pauseMenuRoot != null)
             {
@@ -835,8 +896,19 @@ namespace EvoDNA.UI
                     EventSystem.current.SetSelectedGameObject(firstPauseMenuButton);
             }
 
-            if (gameOverRoot != null)
-                gameOverRoot.SetActive(state == GameFlowState.GameOver);
+            // Dùng GameOverCanvas được thiết kế thủ công trong Scene.
+            bool showGameOver = state == GameFlowState.GameOver;
+            if (sceneGameOverCanvas != null)
+            {
+                sceneGameOverCanvas.SetActive(showGameOver);
+                if (showGameOver)
+                    sceneGameOverCanvas.transform.SetAsLastSibling();
+            }
+            else if (gameOverRoot != null)
+            {
+                // Fallback an toàn nếu Scene chưa có GameOverCanvas.
+                gameOverRoot.SetActive(showGameOver);
+            }
 
             if (state == GameFlowState.MainMenu || state == GameFlowState.Settings || state == GameFlowState.Paused || state == GameFlowState.GameOver)
             {
@@ -905,15 +977,59 @@ namespace EvoDNA.UI
             {
                 HideSubPopupsOnly();
                 if (boundInventory == null) boundInventory = FindFirstObjectByType<InventoryManager>();
+                // Mỗi lần mở túi đồ, nếu có vật phẩm thì mặc định chọn ô đầu tiên.
+                // Nếu túi trống, bỏ chọn để hiển thị trạng thái hướng dẫn.
+                if (boundInventory != null && boundInventory.Items != null && boundInventory.Items.Count > 0)
+                {
+                    boundInventory.SetSelectedHotbarIndex(0);
+                    selectedInventoryDetailIndex = 0;
+                }
+                else
+                {
+                    selectedInventoryDetailIndex = -1;
+                }
+
                 RefreshInventoryUI(boundInventory);
                 SwitchInventoryTab(showDocuments: false);
                 inventoryPopupRoot.SetActive(true);
+                SetSceneHudForInventory(true);
                 SetCursorAndPlayerLock(true);
+                UpdateSceneInventoryDetail(selectedIdx: selectedInventoryDetailIndex);
+                inventoryPopupRoot.transform.SetAsLastSibling();
+                // Hotbar luôn nằm trên InventoryPanel để vẫn bấm chọn được khi túi đồ mở.
+                if (sceneHotbarRoot != null) sceneHotbarRoot.SetAsLastSibling();
             }
             else
             {
                 inventoryPopupRoot.SetActive(false);
+                SetSceneHudForInventory(false);
                 SetCursorAndPlayerLock(false);
+            }
+        }
+
+        private void SetSceneHudForInventory(bool inventoryOpen)
+        {
+            if (sceneInventoryCanvas == null) return;
+            if (inventoryOpen)
+            {
+                sceneHudObjectsHiddenForInventory.Clear();
+                for (int i = 0; i < sceneInventoryCanvas.childCount; i++)
+                {
+                    Transform child = sceneInventoryCanvas.GetChild(i);
+                    if (child == null || child == inventoryPopupRoot.transform || child == sceneHotbarRoot) continue;
+                    if (child.gameObject.activeSelf)
+                    {
+                        sceneHudObjectsHiddenForInventory.Add(child.gameObject);
+                        child.gameObject.SetActive(false);
+                    }
+                }
+                if (sceneHotbarRoot != null) sceneHotbarRoot.gameObject.SetActive(true);
+            }
+            else
+            {
+                for (int i = 0; i < sceneHudObjectsHiddenForInventory.Count; i++)
+                    if (sceneHudObjectsHiddenForInventory[i] != null) sceneHudObjectsHiddenForInventory[i].SetActive(true);
+                sceneHudObjectsHiddenForInventory.Clear();
             }
         }
 
@@ -941,14 +1057,62 @@ namespace EvoDNA.UI
 
         public void OpenDocumentViewer(string title, string bodyContent)
         {
+            OpenDocumentViewer(title, bodyContent, null, false);
+        }
+
+        public void OpenDocumentViewer(string title, string bodyContent, Sprite documentImage)
+        {
+            OpenDocumentViewer(title, bodyContent, documentImage, false);
+        }
+
+        public void OpenDocumentViewer(string title, string bodyContent, Sprite documentImage, bool returnToInventory)
+        {
             if (documentViewerRoot == null) return;
+            documentViewerReturnToInventory = returnToInventory;
             HideSubPopupsOnly();
-            docViewerTitleText.text = title.ToUpperInvariant();
-            docViewerBodyText.text = bodyContent;
+            if (docViewerTitleText != null)
+                docViewerTitleText.text = string.IsNullOrWhiteSpace(title) ? "TÀI LIỆU" : title.ToUpperInvariant();
+
+            bool hasImage = documentImage != null;
+            if (docViewerImage != null)
+            {
+                docViewerImage.sprite = documentImage;
+                docViewerImage.preserveAspect = true;
+                docViewerImage.gameObject.SetActive(hasImage);
+            }
+            if (docViewerBodyText != null)
+            {
+                // Tài liệu có ảnh: chỉ hiển thị ảnh, không hiển thị lại nội dung chữ.
+                docViewerBodyText.text = hasImage ? string.Empty : (bodyContent ?? string.Empty);
+                docViewerBodyText.gameObject.SetActive(!hasImage);
+            }
+            if (docViewerHintText != null && string.IsNullOrWhiteSpace(docViewerHintText.text))
+                docViewerHintText.text = "[TAB] XEM LẠI TÀI LIỆU TRONG HÀNH TRANG";
+
             documentViewerRoot.transform.SetAsLastSibling();
             documentViewerRoot.SetActive(true);
             AudioManager.Instance.PlayDocumentPageTurn();
             SetCursorAndPlayerLock(true);
+        }
+
+        private void CloseDocumentViewer()
+        {
+            if (documentViewerRoot != null) documentViewerRoot.SetActive(false);
+
+            if (documentViewerReturnToInventory && inventoryPopupRoot != null)
+            {
+                inventoryPopupRoot.transform.SetAsLastSibling();
+                inventoryPopupRoot.SetActive(true);
+                SetSceneHudForInventory(true);
+                SetCursorAndPlayerLock(true);
+            }
+            else
+            {
+                SetSceneHudForInventory(false);
+                if (GameFlowManager.CurrentState == GameFlowState.Playing)
+                    SetCursorAndPlayerLock(false);
+            }
+            documentViewerReturnToInventory = false;
         }
 
         public void OpenConfirmDialog(string title, string body, Action onConfirm, Action onCancel)
@@ -968,10 +1132,34 @@ namespace EvoDNA.UI
         {
             HideSubPopupsOnly();
 
+            // Reuse the CircuitPuzzleUI attached to the scene-created MiniQuest2Root.
+            // Only add one to that root as a fallback; never attach a second controller
+            // to GameHUD_CanvasManager.
             if (circuitPuzzleUI == null)
             {
-                circuitPuzzleUI = gameObject.AddComponent<CircuitPuzzleUI>();
-                circuitPuzzleUI.Initialize(transform, defaultFont);
+                Transform miniQuestCanvas = GameObject.Find("MiniQuest2Canvas")?.transform;
+                Transform miniQuestRoot = miniQuestCanvas != null
+                    ? miniQuestCanvas.Find("MiniQuest2Root")
+                    : null;
+
+                if (miniQuestRoot == null)
+                {
+                    Debug.LogError("[GameHUDManager] Không tìm thấy MiniQuest2Canvas/MiniQuest2Root.");
+                    return;
+                }
+
+                circuitPuzzleUI = miniQuestRoot.GetComponent<CircuitPuzzleUI>();
+                if (circuitPuzzleUI == null)
+                    circuitPuzzleUI = miniQuestRoot.gameObject.AddComponent<CircuitPuzzleUI>();
+
+                if (!circuitPuzzleUI.IsReady)
+                    circuitPuzzleUI.Initialize();
+            }
+
+            if (circuitPuzzleUI == null || !circuitPuzzleUI.IsReady)
+            {
+                Debug.LogError("[GameHUDManager] Không thể mở MiniQuest 2: hãy kiểm tra cấu trúc MiniQuest2Canvas/MiniQuest2Root/PuzzlePanel và các object UI.");
+                return;
             }
 
             SetCursorAndPlayerLock(true);
@@ -1117,6 +1305,7 @@ namespace EvoDNA.UI
             }
 
             HideSubPopupsOnly();
+            SetSceneHudForInventory(false);
             if (circuitPuzzleUI != null && CircuitPuzzleUI.IsPuzzleOpen)
             {
                 circuitPuzzleUI.Close(invokeClosedCallback: false);
@@ -1232,12 +1421,89 @@ namespace EvoDNA.UI
 
         private void SwitchInventoryTab(bool showDocuments)
         {
-            if (itemsTabContainer != null) itemsTabContainer.SetActive(!showDocuments);
-            if (docsTabContainer != null) docsTabContainer.SetActive(showDocuments);
+            showingDocumentsTab = showDocuments;
+            // Reuse the same Scene-built grid and detail panel for both tabs.
+            // Keep ItemGridPanel active; only its data and click handlers change.
+            if (itemsTabContainer != null) itemsTabContainer.SetActive(true);
+            if (docsTabContainer != null && docsTabContainer != itemsTabContainer)
+                docsTabContainer.SetActive(showDocuments);
+            Transform resourcesTab = FindChildRecursive(inventoryPopupRoot != null ? inventoryPopupRoot.transform : null, "Tab_Resources");
+            Transform documentsTab = FindChildRecursive(inventoryPopupRoot != null ? inventoryPopupRoot.transform : null, "Tab_Documents");
+            // Hoán đổi trạng thái thiết kế của hai tab. Nội dung chữ (Tài nguyên/Tài liệu)
+            // luôn gắn với đúng GameObject; chỉ đổi Sprite nền, kích thước, vị trí và màu chữ.
+            SetInventoryTabVisual(resourcesTab, showDocuments ? documentsTabVisual : resourcesTabVisual);
+            SetInventoryTabVisual(documentsTab, showDocuments ? resourcesTabVisual : documentsTabVisual);
 
-            if (tabItemsBtnBg != null) tabItemsBtnBg.color = !showDocuments ? new Color(0.16f, 0.48f, 0.56f, 1f) : new Color(0.12f, 0.16f, 0.22f, 1f);
-            if (tabDocsBtnBg != null) tabDocsBtnBg.color = showDocuments ? new Color(0.16f, 0.48f, 0.56f, 1f) : new Color(0.12f, 0.16f, 0.22f, 1f);
+            // Vị trí chính xác khi trang Tài liệu được chọn theo thông số người dùng cung cấp.
+            if (showDocuments)
+            {
+                SetTabRect(resourcesTab, new Vector2(87f, -180.4f), new Vector2(299.1f, 119f));
+                SetTabRect(documentsTab, new Vector2(383.2f, -207.1f), new Vector2(246.6f, 68.1f));
+            }
+
+            if (showDocuments)
+            {
+                selectedDocumentDetailIndex = boundInventory != null && boundInventory.Documents.Count > 0 ? 0 : -1;
+                BindSceneSlotButtonsForDocuments();
+                RefreshSceneDocumentsUI();
+            }
+            else
+            {
+                BindSceneSlotButtonsForItems();
+                RefreshInventoryUI(boundInventory);
+                UpdateSceneInventoryDetail(selectedIdx: selectedInventoryDetailIndex);
+            }
         }
+
+        private void SetInventoryTabVisual(Transform tab, InventoryTabVisualState state)
+        {
+            if (tab == null || state == null) return;
+
+            Image bg = tab.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.sprite = state.sprite;
+                bg.color = state.imageColor;
+            }
+
+            RectTransform rect = tab.GetComponent<RectTransform>();
+            if (rect != null)
+            {
+                rect.sizeDelta = state.sizeDelta;
+                rect.anchoredPosition = state.anchoredPosition;
+            }
+
+            // Chỉ đổi màu chữ theo trạng thái; không đổi text, font, font size, style hay alignment.
+            TMP_Text label = tab.GetComponentInChildren<TMP_Text>(true);
+            if (label != null) label.color = state.textColor;
+        }
+
+        private void SetTabRect(Transform tab, Vector2 anchoredPosition, Vector2 sizeDelta)
+        {
+            if (tab == null) return;
+            RectTransform rect = tab.GetComponent<RectTransform>();
+            if (rect == null) return;
+            rect.anchoredPosition = anchoredPosition;
+            rect.sizeDelta = sizeDelta;
+        }
+
+        private InventoryTabVisualState CaptureInventoryTabVisual(Transform tab)
+        {
+            if (tab == null) return null;
+            Image bg = tab.GetComponent<Image>();
+            RectTransform rect = tab.GetComponent<RectTransform>();
+            TMP_Text label = tab.GetComponentInChildren<TMP_Text>(true);
+            return new InventoryTabVisualState
+            {
+                sprite = bg != null ? bg.sprite : null,
+                imageColor = bg != null ? bg.color : Color.white,
+                sizeDelta = rect != null ? rect.sizeDelta : Vector2.zero,
+                anchoredPosition = rect != null ? rect.anchoredPosition : Vector2.zero,
+                textColor = label != null ? label.color : Color.white,
+                textStyle = label != null ? label.fontStyle : FontStyles.Normal
+            };
+        }
+
 
         public void RefreshInventoryUI(InventoryManager inv)
         {
@@ -1246,7 +1512,7 @@ namespace EvoDNA.UI
             int totalCount = boundInventory != null ? boundInventory.TotalItemCount : 0;
             if (bagBadgeText != null)
             {
-                bagBadgeText.text = totalCount.ToString();
+                SetComponentText(bagBadgeText, totalCount.ToString());
             }
 
             IReadOnlyList<InventoryEntry> entries = boundInventory != null ? boundInventory.Items : null;
@@ -1283,13 +1549,23 @@ namespace EvoDNA.UI
                     // Chỉ hiển thị số lượng, tuyệt đối không hiển thị tên vật phẩm.
                     SetHotbarText(i, entry.count.ToString());
 
+                    Sprite itemSprite = GetHotbarIcon(entry.itemId, entry.category);
+
                     if (hotbarSlotIcons[i] != null)
                     {
-                        Sprite itemSprite = GetHotbarIcon(entry.category);
                         hotbarSlotIcons[i].sprite = itemSprite;
                         hotbarSlotIcons[i].preserveAspect = true;
                         hotbarSlotIcons[i].raycastTarget = false;
                         hotbarSlotIcons[i].gameObject.SetActive(itemSprite != null);
+                    }
+
+                    // Có PNG thì ưu tiên icon gốc; không có PNG thì hiện chữ viết tắt.
+                    if (hotbarFallbackLabels[i] != null)
+                    {
+                        hotbarFallbackLabels[i].text = itemSprite == null
+                            ? GetItemAbbreviation(entry.category)
+                            : string.Empty;
+                        hotbarFallbackLabels[i].gameObject.SetActive(itemSprite == null);
                     }
                 }
                 else
@@ -1299,10 +1575,42 @@ namespace EvoDNA.UI
 
                     if (hotbarSlotIcons[i] != null)
                         hotbarSlotIcons[i].gameObject.SetActive(false);
+
+                    if (hotbarFallbackLabels[i] != null)
+                    {
+                        hotbarFallbackLabels[i].text = string.Empty;
+                        hotbarFallbackLabels[i].gameObject.SetActive(false);
+                    }
                 }
             }
 
-            // 2. Cập nhật Popup Túi Đồ mở rộng [Tab]
+            // Scene-built Inventory: cập nhật icon, số lượng và viền chọn cho 9 ô.
+            for (int i = 0; i < sceneInventorySlots.Count; i++)
+            {
+                bool hasItem = entries != null && i < count && entries[i].count > 0;
+                if (sceneInventorySlots[i] != null) sceneInventorySlots[i].SetActive(hasItem);
+                if (hasItem)
+                {
+                    InventoryEntry entry = entries[i];
+                    if (i < sceneInventorySlotIcons.Count && sceneInventorySlotIcons[i] != null)
+                    {
+                        sceneInventorySlotIcons[i].sprite = GetHotbarIcon(entry.itemId, entry.category);
+                        sceneInventorySlotIcons[i].preserveAspect = true;
+                        sceneInventorySlotIcons[i].gameObject.SetActive(sceneInventorySlotIcons[i].sprite != null);
+                    }
+                    if (i < sceneInventorySlotCounts.Count && sceneInventorySlotCounts[i] != null)
+                        SetComponentText(sceneInventorySlotCounts[i], entry.count.ToString("00"));
+                }
+                bool selected = i == selectedIdx;
+                if (i < sceneInventorySelectionBorders.Count && sceneInventorySelectionBorders[i] != null)
+                    sceneInventorySelectionBorders[i].gameObject.SetActive(selected);
+            }
+            if (!showingDocumentsTab)
+                UpdateSceneInventoryDetail(selectedIdx: selectedInventoryDetailIndex);
+            else
+                RefreshSceneDocumentsUI();
+
+            // 2. Cập nhật Popup Túi Đồ mở rộng [Tab] (fallback cũ nếu Scene không có panel mới).
             if (inventoryEmptyText != null)
             {
                 inventoryEmptyText.gameObject.SetActive(count == 0);
@@ -1386,8 +1694,16 @@ namespace EvoDNA.UI
         private void HandleDocumentSlotClicked(int docIndex)
         {
             if (boundInventory == null || docIndex < 0 || docIndex >= boundInventory.Documents.Count) return;
-            CollectedDocument doc = boundInventory.Documents[docIndex];
-            OpenDocumentViewer(doc.title, doc.content);
+            selectedDocumentDetailIndex = docIndex;
+            RefreshSceneDocumentsUI();
+        }
+
+        private void OpenSelectedDocumentPreview()
+        {
+            if (!showingDocumentsTab || boundInventory == null) return;
+            if (selectedDocumentDetailIndex < 0 || selectedDocumentDetailIndex >= boundInventory.Documents.Count) return;
+            CollectedDocument doc = boundInventory.Documents[selectedDocumentDetailIndex];
+            OpenDocumentViewer(doc.title, doc.content, doc.previewImage, true);
         }
 
         // =====================================================================
@@ -1404,11 +1720,11 @@ namespace EvoDNA.UI
 
             if (show)
             {
-                objectiveText.color = new Color(0.92f, 0.96f, 1f, 1f);
+                SetComponentColor(objectiveText, new Color(0.92f, 0.96f, 1f, 1f));
                 if (!string.Equals(lastObjectiveValue, newObjective, StringComparison.Ordinal))
                 {
                     lastObjectiveValue = newObjective;
-                    objectiveText.text = newObjective;
+                    SetComponentText(objectiveText, newObjective);
                 }
             }
             else
@@ -1428,8 +1744,8 @@ namespace EvoDNA.UI
             }
 
             objectivePanel.SetActive(true);
-            objectiveText.color = new Color(0.42f, 0.96f, 0.58f, 1f);
-            objectiveText.text = completedText;
+            SetComponentColor(objectiveText, new Color(0.42f, 0.96f, 0.58f, 1f));
+            SetComponentText(objectiveText, completedText);
             lastObjectiveValue = completedText;
             objectiveAutoHideTimer = Mathf.Max(0.4f, hideDelaySeconds);
         }
@@ -1454,7 +1770,7 @@ namespace EvoDNA.UI
             if (shouldShow && !string.Equals(lastPromptValue, prompt, StringComparison.Ordinal))
             {
                 lastPromptValue = prompt;
-                promptText.text = prompt;
+                SetComponentText(promptText, prompt);
             }
         }
 
@@ -1468,7 +1784,7 @@ namespace EvoDNA.UI
             if (!string.Equals(lastNotificationValue, message, StringComparison.Ordinal))
             {
                 lastNotificationValue = message;
-                notificationText.text = message;
+                SetComponentText(notificationText, message);
             }
         }
 
@@ -1476,12 +1792,15 @@ namespace EvoDNA.UI
         {
             if (weaponPanel == null) return;
 
+            // Xuống dòng trước phần hướng dẫn thao tác
+            statusText = statusText.Replace(" ([Chuột", "\n([Chuột");
+
             if (weaponPanel.activeSelf != visible) weaponPanel.SetActive(visible);
 
             if (visible && !string.Equals(lastWeaponValue, statusText, StringComparison.Ordinal))
             {
                 lastWeaponValue = statusText;
-                weaponText.text = statusText;
+                SetComponentText(weaponText, statusText);
             }
         }
 
@@ -1508,19 +1827,18 @@ namespace EvoDNA.UI
 
         public void OpenPasscodePopup(string doorTitle, Action<char> digitCallback, Action clearCallback, Action submitCallback, Action closeCallback)
         {
-            if (passcodePopupRoot == null) return;
+            if (passcodePopupRoot == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy MiniQuest1Root. Hãy kiểm tra MiniQuest1Canvas trong Scene.", this);
+                return;
+            }
 
             onDigitClicked = digitCallback;
             onClearClicked = clearCallback;
             onSubmitClicked = submitCallback;
             onCloseClicked = closeCallback;
 
-            passcodeTitleText.text = "BẢNG KHÓA AN NINH";
-            if (passcodeSubtitleText != null)
-            {
-                passcodeSubtitleText.text = string.IsNullOrWhiteSpace(doorTitle) ? "CỬA PHÒNG LAB" : doorTitle.ToUpperInvariant();
-            }
-            UpdatePasscodeDisplay(string.Empty, "NHẬP MẬT MÃ 5 CHỮ SỐ ĐỂ MỞ CỬA", new Color(0.65f, 0.90f, 0.98f, 1f));
+            UpdatePasscodeDisplay(string.Empty, "NHẬP MẬT MÃ 5 CHỮ SỐ", new Color(0.80f, 0.95f, 1f, 1f));
             passcodePopupRoot.transform.SetAsLastSibling();
             passcodePopupRoot.SetActive(true);
         }
@@ -1529,32 +1847,26 @@ namespace EvoDNA.UI
         {
             if (passcodePopupRoot == null) return;
 
-            passcodeScreenText.text = FormatPasscodeScreen(currentCode);
-            passcodeStatusText.text = statusMsg;
-            passcodeStatusText.color = statusColor;
-            if (passcodeLedImage != null)
+            string code = currentCode ?? string.Empty;
+            for (int i = 0; i < passcodeDigitTexts.Length; i++)
             {
-                passcodeLedImage.color = statusColor;
-            }
-        }
+                TMP_Text digitText = passcodeDigitTexts[i];
+                if (digitText == null) continue;
 
-        private static string FormatPasscodeScreen(string rawCode)
-        {
-            const int slotCount = 5;
-            string code = rawCode ?? string.Empty;
-            int totalSlots = Mathf.Max(slotCount, code.Length);
-            char[] buffer = new char[totalSlots * 3 - 2];
-            int idx = 0;
-            for (int i = 0; i < totalSlots; i++)
-            {
-                if (i > 0)
-                {
-                    buffer[idx++] = ' ';
-                    buffer[idx++] = ' ';
-                }
-                buffer[idx++] = i < code.Length ? code[i] : '-';
+                digitText.text = i < code.Length ? code[i].ToString() : "_";
             }
-            return new string(buffer, 0, idx);
+
+            if (passcodeStatusText != null)
+            {
+                // Nếu mã dài hơn 5 chữ số (VD: CĐ5 Phòng Giám Đốc 070300) hiển thị thêm chuỗi đang nhập để người chơi thấy đủ 6 số
+                string finalStatus = statusMsg ?? string.Empty;
+                if (code.Length > passcodeDigitTexts.Length)
+                {
+                    finalStatus = string.IsNullOrEmpty(finalStatus) ? $"[{code}]" : $"{finalStatus}  [{code}]";
+                }
+                passcodeStatusText.text = finalStatus;
+                passcodeStatusText.color = statusColor;
+            }
         }
 
         public void ClosePasscodePopup()
@@ -1606,59 +1918,13 @@ namespace EvoDNA.UI
             bloodOverlayImage.raycastTarget = false;
             bloodObj.SetActive(false);
 
-            // 2. Tâm ngắm giữa màn hình
-            GameObject crossObj = new GameObject("Crosshair");
-            crossObj.transform.SetParent(transform, false);
-            RectTransform crossRt = crossObj.AddComponent<RectTransform>();
-            crossRt.anchorMin = new Vector2(0.5f, 0.5f);
-            crossRt.anchorMax = new Vector2(0.5f, 0.5f);
-            crossRt.sizeDelta = new Vector2(6f, 6f);
-            Image crossImg = crossObj.AddComponent<Image>();
-            crossImg.color = Color.white;
-            crossImg.raycastTarget = false;
+            // 2. Tâm ngắm: dùng PNG Crosshair đã thiết kế trong GameplayHUD_Canvas.
+            // Không tạo thêm Crosshair bằng code để tránh hai tâm ngắm chồng lên nhau.
 
-            // 2B. Chỉ báo Mắt phát hiện phía trên tâm ngắm (GDD Bảng 5.1)
-            detectionEyePanel = CreatePanel("DetectionEyeHUD", transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 52f), new Vector2(360f, 34f), new Color(0.08f, 0.1f, 0.14f, 0.78f));
-            detectionEyeBg = detectionEyePanel.GetComponent<Image>();
-            detectionEyeBg.raycastTarget = false;
-            detectionEyeText = CreateText("EyeText", detectionEyePanel.transform, string.Empty, 16, Color.white, TextAnchor.MiddleCenter);
-            detectionEyePanel.SetActive(false);
-
-            // 2C. Thanh tiến trình hành động (Hấp thụ DNA 2s / Hồi máu 1.5s-3s)
-            actionProgressPanel = CreatePanel("ActionProgressHUD", transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -125f), new Vector2(380f, 44f), new Color(0.05f, 0.08f, 0.12f, 0.90f));
-            actionProgressPanel.GetComponent<Image>().raycastTarget = false;
-            actionProgressLabel = CreateText("ProgLabel", actionProgressPanel.transform, string.Empty, 15, new Color(0.95f, 0.96f, 1f, 1f), TextAnchor.UpperCenter);
-            RectTransform plRt = actionProgressLabel.GetComponent<RectTransform>();
-            plRt.offsetMin = new Vector2(8f, 16f);
-            plRt.offsetMax = new Vector2(-8f, -4f);
-
-            GameObject progTrack = CreatePanel("ProgTrack", actionProgressPanel.transform, new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(348f, 10f), new Color(0.18f, 0.22f, 0.28f, 1f));
-            progTrack.GetComponent<Image>().raycastTarget = false;
-            GameObject progFillObj = new GameObject("ProgFill", typeof(RectTransform), typeof(Image));
-            progFillObj.transform.SetParent(progTrack.transform, false);
-            RectTransform pfRt = progFillObj.GetComponent<RectTransform>();
-            pfRt.anchorMin = Vector2.zero;
-            pfRt.anchorMax = new Vector2(0f, 1f);
-            pfRt.offsetMin = Vector2.zero;
-            pfRt.offsetMax = Vector2.zero;
-            actionProgressFill = progFillObj.GetComponent<Image>();
-            actionProgressFill.color = new Color(0.92f, 0.26f, 0.28f, 1f);
-            actionProgressFill.raycastTarget = false;
-            actionProgressPanel.SetActive(false);
-
-            // 3. Nhãn tương tác ngay dưới tâm ngắm
-            promptPanel = CreatePanel("PromptPanel", transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -68f), new Vector2(680f, 42f), new Color(0.05f, 0.08f, 0.12f, 0.85f));
-            promptPanel.GetComponent<Image>().raycastTarget = false;
-            promptText = CreateText("PromptText", promptPanel.transform, string.Empty, 19, new Color(1f, 0.92f, 0.45f, 1f), TextAnchor.MiddleCenter);
-            promptPanel.SetActive(false);
-
-            // 4. Thông báo ở giữa phía trên
-            notificationPanel = CreatePanel("NotificationPanel", transform, new Vector2(0.5f, 1f), new Vector2(0f, -64f), new Vector2(820f, 48f), new Color(0.06f, 0.09f, 0.14f, 0.90f));
-            notificationPanel.GetComponent<Image>().raycastTarget = false;
-            notificationText = CreateText("NotificationText", notificationPanel.transform, string.Empty, 19, Color.white, TextAnchor.MiddleCenter);
-            notificationPanel.SetActive(false);
-
-            // 5. Góc dưới trái: Thanh HP & Stamina (GDD Bảng 5.1)
+            // Các thành phần HUD đã được thiết kế trong GameplayHUD_Canvas:
+            // chỉ bind tham chiếu, không tạo lại panel/text/ảnh bằng code.
+            BindSceneGameplayHudElements();
+            BindSceneCrosshair();
             BuildHealthAndStaminaHUD();
 
             // 6. Giữa phía dưới: Thanh Hành Trang 9 ô [1-9] (GDD Bảng 5.1)
@@ -1668,23 +1934,16 @@ namespace EvoDNA.UI
             BuildAbilityAndWeaponHUD();
             BuildBatteryHUD();
 
-            // 8. Góc trên trái: Mục tiêu nhiệm vụ hiện tại (mặc định ẩn)
-            objectivePanel = CreatePanel("ObjectiveHUDPanel", transform, new Vector2(0f, 1f), new Vector2(236f, -60f), new Vector2(440f, 92f), new Color(0.05f, 0.08f, 0.13f, 0.84f));
-            objectivePanel.GetComponent<Image>().raycastTarget = false;
-            objectiveText = CreateText("ObjectiveText", objectivePanel.transform, string.Empty, 16, new Color(0.92f, 0.96f, 1f, 1f), TextAnchor.MiddleLeft);
-            objectiveText.lineSpacing = 1.25f;
-            RectTransform objRt = objectiveText.GetComponent<RectTransform>();
-            objRt.offsetMin = new Vector2(16f, 8f);
-            objRt.offsetMax = new Vector2(-12f, -8f);
-            objectivePanel.SetActive(false);
-
-            // 9. Góc trên phải: Túi Đồ & Tài Liệu [Tab] + Nút Hướng Dẫn [F1]
-            BuildTopRightActionBar();
+            // Objective và Inventory HUD dùng giao diện dựng sẵn trong Scene.
+            BindSceneObjectiveHud();
+            BindSceneInventoryHud();
 
             // 10. Popups trong game
             BuildClawSlashOverlay();
-            BuildInventoryPopup();
-            BuildDocumentViewerPopup();
+            BindSceneInventoryPanel();
+            // Bind trước khi gom HUD để GameOverCanvas không bị đưa vào GameplayHUD_Root.
+            BindSceneGameOverCanvas();
+            BindSceneDocumentViewer();
             BuildConfirmDialogPopup();
             BuildHelpPopup();
             BuildPasscodePopup();
@@ -1698,7 +1957,8 @@ namespace EvoDNA.UI
             BuildPauseMenuScreen();
             // Không gọi BuildSettingsScreen(): tránh tạo một SettingsScreen thứ hai bằng code.
             settingsRoot = null;
-            BuildGameOverScreen();
+            if (sceneGameOverCanvas == null)
+                BuildGameOverScreen();
             BuildSaveSlotsPopup();
 
             // 12. Lớp Fade đen ngắn cho sự kiện cốt truyện SB5
@@ -1733,6 +1993,7 @@ namespace EvoDNA.UI
                 Transform child = transform.GetChild(i);
                 if (child == gameplayHudRoot.transform) continue;
                 if (sceneSettingsCanvas != null && child.gameObject == sceneSettingsCanvas) continue;
+                if (sceneGameOverCanvas != null && child.gameObject == sceneGameOverCanvas) continue;
                 if (child.GetComponent<EventSystem>() != null) continue;
                 child.SetParent(gameplayHudRoot.transform, false);
             }
@@ -1740,41 +2001,244 @@ namespace EvoDNA.UI
             gameplayHudRoot.SetActive(false);
         }
 
+        private void BindSceneGameplayHudElements()
+        {
+            Transform root = FindSceneTransformByName("GameplayHUD_Canvas");
+            if (root == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy GameplayHUD_Canvas.", this);
+                return;
+            }
+
+            // Interaction prompt
+            Transform prompt = FindChildRecursive(root, "InteractionPrompt");
+            if (prompt != null)
+            {
+                promptPanel = prompt.gameObject;
+                promptText = FindFirstLegacyText(prompt);
+                promptPanel.SetActive(false);
+            }
+
+            // Notification
+            Transform notification = FindChildRecursive(root, "TopCenter_Notification");
+            if (notification != null)
+            {
+                notificationPanel = notification.gameObject;
+                notificationText = FindFirstLegacyText(notification);
+                notificationPanel.SetActive(false);
+            }
+
+            // Action progress
+            Transform progress = FindChildRecursive(root, "ActionProgress");
+            if (progress != null)
+            {
+                actionProgressPanel = progress.gameObject;
+                actionProgressLabel = FindFirstLegacyText(progress);
+                Transform fill = FindFirstImageNamed(progress, "Fill", "ProgressFill", "ActionProgressFill");
+                if (fill != null) actionProgressFill = fill.GetComponent<Image>();
+                actionProgressPanel.SetActive(false);
+            }
+
+            // Eye/detection indicator is not shown as a separate designed object in the current hierarchy.
+            // Keep it code-generated only if no matching scene object exists.
+            Transform eye = FindChildRecursive(root, "DetectionEyeHUD");
+            if (eye != null)
+            {
+                detectionEyePanel = eye.gameObject;
+                detectionEyeBg = eye.GetComponent<Image>();
+                detectionEyeText = FindTextComponent(eye) as Text;
+                detectionEyePanel.SetActive(false);
+            }
+            else
+            {
+                // Detection Eye chưa có object thiết kế trong Scene nên giữ fallback code cho tính năng cảnh báo.
+                detectionEyePanel = CreatePanel("DetectionEyeHUD", transform, new Vector2(0.5f, 0.5f),
+                    new Vector2(0f, 52f), new Vector2(360f, 34f),
+                    new Color(0.08f, 0.1f, 0.14f, 0.78f));
+                detectionEyeBg = detectionEyePanel.GetComponent<Image>();
+                detectionEyeBg.raycastTarget = false;
+                detectionEyeText = CreateText("EyeText", detectionEyePanel.transform,
+                    string.Empty, 16, Color.white, TextAnchor.MiddleCenter);
+                detectionEyePanel.SetActive(false);
+            }
+        }
+
+        private void BindSceneObjectiveHud()
+        {
+            Transform root = FindSceneTransformByName("TopLeft_Objective");
+            if (root == null)
+            {
+                Debug.LogWarning("[GameHUDManager] Không tìm thấy TopLeft_Objective; Objective HUD không được bind.", this);
+                return;
+            }
+
+            objectivePanel = root.gameObject;
+            Transform description = FindChildRecursive(root, "Text_Description");
+            objectiveText = FindFirstLegacyText(description != null ? description : root);
+            objectivePanel.SetActive(false);
+        }
+
+        private void BindSceneInventoryHud()
+        {
+            Transform root = FindSceneTransformByName("BottomLeft_Inventory");
+            if (root == null)
+            {
+                Debug.LogWarning("[GameHUDManager] Không tìm thấy BottomLeft_Inventory; Inventory HUD không được bind.", this);
+                return;
+            }
+
+            Transform icon = FindChildRecursive(root, "InventoryIcon");
+            // Text_Inventory là nhãn thiết kế sẵn, không dùng làm bộ đếm số lượng.
+            // Bộ đếm chỉ được cập nhật nếu Scene có BagCountBadge riêng.
+            Transform badge = FindChildRecursive(root, "BagCountBadge");
+            bagBadgeText = badge != null ? FindFirstLegacyText(badge) : null;
+
+            // Nút bấm được gắn vào root đã thiết kế; không tạo thêm nút/hình/text.
+            Button button = root.GetComponent<Button>();
+            if (button == null) button = root.gameObject.AddComponent<Button>();
+            button.onClick.RemoveListener(ToggleInventoryPopup);
+            button.onClick.AddListener(ToggleInventoryPopup);
+
+            Graphic target = icon != null ? icon.GetComponent<Graphic>() : root.GetComponent<Graphic>();
+            if (target != null) button.targetGraphic = target;
+            if (target != null) target.raycastTarget = true;
+
+            if (bagBadgeText != null) SetComponentText(bagBadgeText, "0");
+        }
+
+        private Component FindFirstLegacyText(Transform root)
+        {
+            return FindTextComponent(root);
+        }
+
+        private Transform FindFirstImageNamed(Transform root, params string[] nameHints)
+        {
+            if (root == null) return null;
+            Transform[] children = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
+            {
+                string n = children[i].name;
+                for (int j = 0; j < nameHints.Length; j++)
+                    if (n.IndexOf(nameHints[j], StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        children[i].GetComponent<Image>() != null)
+                        return children[i];
+            }
+            return null;
+        }
+
+        private void BindSceneCrosshair()
+        {
+            // Tìm Crosshair bên trong GameplayHUD_Canvas để dùng đúng PNG do người dùng thiết kế.
+            Transform gameplayCanvas = FindSceneTransformByName("GameplayHUD_Canvas");
+            if (gameplayCanvas == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy GameplayHUD_Canvas để bind Crosshair.", this);
+                return;
+            }
+
+            Transform crosshairTransform = FindChildRecursive(gameplayCanvas, "Crosshair");
+            if (crosshairTransform == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy Crosshair bên trong GameplayHUD_Canvas.", gameplayCanvas);
+                return;
+            }
+
+            sceneCrosshairImage = crosshairTransform.GetComponent<Image>();
+            if (sceneCrosshairImage == null)
+            {
+                Debug.LogError("[GameHUDManager] Crosshair cần có component UI Image và Source Image là PNG Ngắm.", crosshairTransform);
+                return;
+            }
+
+            // Giữ nguyên vị trí/kích thước đã chỉnh trong Inspector; chỉ bảo đảm luôn hiển thị
+            // và không chặn thao tác tương tác với UI khác.
+            sceneCrosshairImage.color = Color.white;
+            sceneCrosshairImage.raycastTarget = false;
+            sceneCrosshairImage.enabled = true;
+            if (!crosshairTransform.gameObject.activeSelf)
+                crosshairTransform.gameObject.SetActive(true);
+
+            Debug.Log("[GameHUDManager] SUCCESS: Đã bind Crosshair PNG từ GameplayHUD_Canvas.", crosshairTransform);
+        }
+
         private void BuildHealthAndStaminaHUD()
         {
-            GameObject hpRoot = CreatePanel("HealthStaminaHUD", transform, new Vector2(0f, 0f), new Vector2(158f, 52f), new Vector2(280f, 68f), new Color(0.05f, 0.08f, 0.12f, 0.84f));
-            hpRoot.GetComponent<Image>().raycastTarget = false;
+            // Dùng UI đã thiết kế trong GameplayHUD_Canvas; tuyệt đối không tạo thêm
+            // HealthStaminaHUD bằng code để tránh xuất hiện hai bộ thanh HP/Stamina.
+            Transform gameplayCanvas = FindSceneTransformByName("GameplayHUD_Canvas");
 
-            GameObject hpTrack = CreatePanel("HPTrack", hpRoot.transform, new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(252f, 24f), new Color(0.16f, 0.18f, 0.22f, 1f));
-            hpTrack.GetComponent<Image>().raycastTarget = false;
+            if (gameplayCanvas == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy GameplayHUD_Canvas trong Scene.", this);
+                return;
+            }
 
-            GameObject hpFillObj = new GameObject("HPFill", typeof(RectTransform), typeof(Image));
-            hpFillObj.transform.SetParent(hpTrack.transform, false);
-            RectTransform hfRt = hpFillObj.GetComponent<RectTransform>();
-            hfRt.anchorMin = Vector2.zero;
-            hfRt.anchorMax = Vector2.one;
-            hfRt.offsetMin = Vector2.zero;
-            hfRt.offsetMax = Vector2.zero;
-            hpFillBar = hpFillObj.GetComponent<Image>();
-            hpFillBar.color = new Color(0.22f, 0.78f, 0.42f, 1f);
+            Transform hudRoot = FindChildRecursive(gameplayCanvas, "HealthStaminaHUD");
+            if (hudRoot == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy HealthStaminaHUD bên trong GameplayHUD_Canvas.", this);
+                return;
+            }
+
+            // HPGroup: HPText + HPBar/HPFill
+            Transform hpGroup = FindChildRecursive(hudRoot, "HPGroup");
+            Transform hpTextTransform = hpGroup != null
+                ? FindChildRecursive(hpGroup, "HPText")
+                : null;
+            Transform hpBar = hpGroup != null
+                ? FindChildRecursive(hpGroup, "HPBar")
+                : null;
+            Transform hpFillTransform = hpBar != null
+                ? FindChildRecursive(hpBar, "HPFill")
+                : null;
+
+            hpValueText = FindTextComponent(hpTextTransform);
+            hpFillBar = hpFillTransform != null
+                ? hpFillTransform.GetComponent<Image>()
+                : null;
+
+            // StaminaGroup: StaminaText + StaminaBar/StaminaFill
+            Transform staminaGroup = FindChildRecursive(hudRoot, "StaminaGroup");
+            Transform staminaBar = staminaGroup != null
+                ? FindChildRecursive(staminaGroup, "StaminaBar")
+                : null;
+            Transform staminaFillTransform = staminaBar != null
+                ? FindChildRecursive(staminaBar, "StaminaFill")
+                : null;
+
+            staminaFillBar = staminaFillTransform != null
+                ? staminaFillTransform.GetComponent<Image>()
+                : null;
+
+            if (hpFillBar == null || hpValueText == null || staminaFillBar == null)
+            {
+                Debug.LogError(
+                    "[GameHUDManager] Bind HP/Stamina chưa đủ. Kiểm tra đúng tên và cấu trúc: " +
+                    "HealthStaminaHUD/HPGroup/HPText, HPBar/HPFill, " +
+                    "StaminaGroup/StaminaBar/StaminaFill.",
+                    hudRoot);
+                return;
+            }
+
+            // Image dùng Simple + anchor co giãn để giữ nguyên sprite/gradient,
+            // không dùng Image.Type.Filled vì Filled có thể cắt phần gradient ở mép phải.
+            hpFillBar.type = Image.Type.Simple;
             hpFillBar.raycastTarget = false;
-
-            hpValueText = CreateText("HPText", hpTrack.transform, "HP  100 / 100", 15, Color.white, TextAnchor.MiddleCenter);
-
-            // Thanh Stamina mảnh ngay bên dưới HP
-            GameObject stTrack = CreatePanel("StaminaTrack", hpRoot.transform, new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(252f, 10f), new Color(0.14f, 0.16f, 0.20f, 1f));
-            stTrack.GetComponent<Image>().raycastTarget = false;
-
-            GameObject stFillObj = new GameObject("StaminaFill", typeof(RectTransform), typeof(Image));
-            stFillObj.transform.SetParent(stTrack.transform, false);
-            RectTransform sfRt = stFillObj.GetComponent<RectTransform>();
-            sfRt.anchorMin = Vector2.zero;
-            sfRt.anchorMax = Vector2.one;
-            sfRt.offsetMin = Vector2.zero;
-            sfRt.offsetMax = Vector2.zero;
-            staminaFillBar = stFillObj.GetComponent<Image>();
-            staminaFillBar.color = new Color(0.28f, 0.76f, 0.96f, 1f);
+            staminaFillBar.type = Image.Type.Simple;
             staminaFillBar.raycastTarget = false;
+
+            // Đảm bảo thanh đầy ở trạng thái khởi tạo; các event sẽ cập nhật ratio thực tế.
+            hpFillBar.rectTransform.anchorMin = Vector2.zero;
+            hpFillBar.rectTransform.anchorMax = Vector2.one;
+            hpFillBar.rectTransform.offsetMin = Vector2.zero;
+            hpFillBar.rectTransform.offsetMax = Vector2.zero;
+
+            staminaFillBar.rectTransform.anchorMin = Vector2.zero;
+            staminaFillBar.rectTransform.anchorMax = Vector2.one;
+            staminaFillBar.rectTransform.offsetMin = Vector2.zero;
+            staminaFillBar.rectTransform.offsetMax = Vector2.zero;
+
+            Debug.Log("[GameHUDManager] SUCCESS: Đã bind HP/Stamina từ GameplayHUD_Canvas trong Scene.", hudRoot);
         }
 
         private void BuildBottomHotbarHUD()
@@ -1915,7 +2379,7 @@ namespace EvoDNA.UI
                     button.targetGraphic = hotbarSlotBgs[i];
 
                 int slotIndex = i;
-                button.onClick.AddListener(() => HandleInventorySlotClicked(slotIndex));
+                button.onClick.AddListener(() => SelectHotbarSlot(slotIndex));
 
                 hotbarSlotBgs[i].raycastTarget = true;
 
@@ -1929,10 +2393,82 @@ namespace EvoDNA.UI
                 Graphic textGraphic = hotbarSlotTexts[i] as Graphic;
                 if (textGraphic != null) textGraphic.raycastTarget = false;
 
+                // Tạo nhãn fallback riêng, không dùng chung CountText để số lượng
+                // vẫn giữ nguyên vị trí ở góc dưới bên phải của slot.
+                hotbarFallbackLabels[i] = CreateHotbarFallbackLabel(slot, countTransform);
+
                 hotbarSlotItemIds[i] = string.Empty;
             }
 
             return true;
+        }
+
+        private Text CreateHotbarFallbackLabel(Transform slot, Transform countTransform)
+        {
+            if (slot == null) return null;
+
+            Transform existing = FindChildRecursive(slot, "ItemFallbackLabel");
+            Text label = existing != null ? existing.GetComponent<Text>() : null;
+
+            if (label == null)
+            {
+                GameObject labelObject = new GameObject(
+                    "ItemFallbackLabel",
+                    typeof(RectTransform),
+                    typeof(CanvasRenderer),
+                    typeof(Text));
+                labelObject.transform.SetParent(slot, false);
+                label = labelObject.GetComponent<Text>();
+            }
+
+            RectTransform rect = label.rectTransform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = new Vector2(3f, 5f);
+            rect.offsetMax = new Vector2(-3f, -5f);
+            rect.localScale = Vector3.one;
+
+            label.font = defaultFont;
+            label.fontSize = 15;
+            label.fontStyle = FontStyle.Bold;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            label.verticalOverflow = VerticalWrapMode.Truncate;
+            label.color = Color.white;
+            label.raycastTarget = false;
+            label.supportRichText = false;
+
+            // Đặt nhãn trước CountText nếu CountText là con trực tiếp của slot,
+            // để số lượng luôn được vẽ phía trên và không bị che khuất.
+            label.transform.SetAsLastSibling();
+            if (countTransform != null && countTransform.parent == slot)
+                countTransform.SetAsLastSibling();
+
+            label.text = string.Empty;
+            label.gameObject.SetActive(false);
+            return label;
+        }
+
+        private string GetItemAbbreviation(ItemCategory category)
+        {
+            switch (category)
+            {
+                case ItemCategory.Medkit: return "MED";
+                case ItemCategory.Bandage: return "BAN";
+                case ItemCategory.Knife: return "KNF";
+                case ItemCategory.Keycard: return "KEY";
+                case ItemCategory.Fuse: return "FUS";
+                case ItemCategory.SampleVial: return "SMP";
+                case ItemCategory.Chemical: return "CHE";
+                case ItemCategory.Tool: return "TOL";
+                case ItemCategory.Handgun: return "GUN";
+                case ItemCategory.Flashlight: return "FL";
+                case ItemCategory.Wire: return "WIR";
+                case ItemCategory.USB: return "USB";
+                case ItemCategory.Battery: return "BAT";
+                case ItemCategory.Ammo: return "AMM";
+                default: return "?";
+            }
         }
 
         private void ApplyHotbarSlotBackgroundSize(int slotIndex, bool selected)
@@ -1979,15 +2515,48 @@ namespace EvoDNA.UI
             return null;
         }
 
-        private Sprite GetHotbarIcon(ItemCategory category)
+        private void SetComponentColor(Component component, Color color)
+        {
+            if (component == null) return;
+            PropertyInfo colorProperty = component.GetType().GetProperty(
+                "color", BindingFlags.Instance | BindingFlags.Public);
+            if (colorProperty != null && colorProperty.CanWrite &&
+                colorProperty.PropertyType == typeof(Color))
+                colorProperty.SetValue(component, color, null);
+        }
+
+        private Sprite GetHotbarIcon(string itemId, ItemCategory category)
         {
             if (hotbarIconMappings == null) return null;
 
+            // Ưu tiên 1: tìm icon riêng theo Item ID (ví dụ prop_chair, prop_iv_stand).
+            if (!string.IsNullOrWhiteSpace(itemId))
+            {
+                for (int i = 0; i < hotbarIconMappings.Length; i++)
+                {
+                    HotbarIconMapping mapping = hotbarIconMappings[i];
+                    if (mapping != null &&
+                        !string.IsNullOrWhiteSpace(mapping.itemId) &&
+                        string.Equals(mapping.itemId.Trim(), itemId.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                        mapping.sprite != null)
+                    {
+                        return mapping.sprite;
+                    }
+                }
+            }
+
+            // Ưu tiên 2: nếu chưa có mapping riêng, dùng icon chung theo Category
+            // để các vật phẩm tiêu hao cũ vẫn hiển thị như trước.
             for (int i = 0; i < hotbarIconMappings.Length; i++)
             {
                 HotbarIconMapping mapping = hotbarIconMappings[i];
-                if (mapping != null && mapping.category == category && mapping.sprite != null)
+                if (mapping != null &&
+                    string.IsNullOrWhiteSpace(mapping.itemId) &&
+                    mapping.category == category &&
+                    mapping.sprite != null)
+                {
                     return mapping.sprite;
+                }
             }
 
             return null;
@@ -2020,6 +2589,40 @@ namespace EvoDNA.UI
             }
         }
 
+        private void BindSceneWeaponHUD()
+        {
+            Transform panel = FindSceneTransformByName("WeaponHUDPanel");
+            if (panel == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy WeaponHUDPanel trong GameplayHUD_Canvas.", this);
+                weaponPanel = null;
+                weaponText = null;
+                return;
+            }
+
+            Transform textTransform = FindChildRecursive(panel, "WeaponText");
+            if (textTransform == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy WeaponText bên trong WeaponHUDPanel.", panel);
+                weaponPanel = panel.gameObject;
+                weaponText = null;
+                return;
+            }
+
+            weaponPanel = panel.gameObject;
+            weaponText = FindTextComponent(textTransform);
+
+            if (weaponText == null)
+                Debug.LogError("[GameHUDManager] WeaponText cần có TextMeshProUGUI hoặc UI Text.", textTransform);
+            else
+                SetComponentText(weaponText, string.Empty);
+
+            // Trạng thái hiển thị được điều khiển bởi SetWeaponHUD() như logic cũ.
+            weaponPanel.SetActive(false);
+
+            Debug.Log("[GameHUDManager] SUCCESS: Đã bind WeaponHUD từ Scene.", weaponPanel);
+        }
+
         private void BuildAbilityAndWeaponHUD()
         {
             // Ô năng lực DNA góc dưới phải (GDD Bảng 5.1)
@@ -2037,11 +2640,9 @@ namespace EvoDNA.UI
             asRt.offsetMin = new Vector2(8f, 6f);
             asRt.offsetMax = new Vector2(-8f, -26f);
 
-            // Thanh trạng thái Vũ khí nằm ngay trên Ô năng lực
-            weaponPanel = CreatePanel("WeaponHUDPanel", transform, new Vector2(1f, 0f), new Vector2(-260f, 114f), new Vector2(480f, 42f), new Color(0.05f, 0.07f, 0.1f, 0.86f));
-            weaponPanel.GetComponent<Image>().raycastTarget = false;
-            weaponText = CreateText("WeaponText", weaponPanel.transform, string.Empty, 16, Color.white, TextAnchor.MiddleCenter);
-            weaponPanel.SetActive(false);
+            // Weapon HUD đã được desen trong GameplayHUD_Canvas.
+            // Chỉ bind tham chiếu, không tạo Panel/Text trùng bằng code.
+            BindSceneWeaponHUD();
         }
 
         private void UpdateBatteryHUD()
@@ -2058,43 +2659,59 @@ namespace EvoDNA.UI
             if (activeBars != lastBatteryBarCount)
             {
                 lastBatteryBarCount = activeBars;
-                Color activeColor = activeBars == 1 ? new Color(1f, 0.8f, 0.4f, 1f) : new Color(0.82f, 0.96f, 1f, 1f);
+                // Thanh còn pin giữ nguyên màu đã thiết kế trong Inspector (ví dụ xanh cyan).
+                // Chỉ các thanh hết pin mới chuyển sang màu tối để phân biệt.
                 Color emptyColor = new Color(0.22f, 0.26f, 0.31f, 1f);
 
                 for (int i = 0; i < 4; i++)
                 {
-                    batteryBars[i].color = i < activeBars ? activeColor : emptyColor;
+                    if (batteryBars[i] != null)
+                        batteryBars[i].color = i < activeBars ? batteryBarOriginalColors[i] : emptyColor;
                 }
             }
 
             int reserveCount = boundBattery.ReserveBatteryCount;
-            if (reserveCount != lastReserveBatteryCount)
+            if (batteryReserveText != null && reserveCount != lastReserveBatteryCount)
             {
                 lastReserveBatteryCount = reserveCount;
-                batteryReserveText.text = "x" + reserveCount;
+                SetComponentText(batteryReserveText, "x" + reserveCount);
             }
         }
 
         private void BuildBatteryHUD()
         {
-            batteryPanel = CreatePanel("BatteryHUDPanel", transform, new Vector2(1f, 0f), new Vector2(-170f, 166f), new Vector2(300f, 44f), new Color(0.05f, 0.07f, 0.1f, 0.85f));
-            batteryPanel.GetComponent<Image>().raycastTarget = false;
-
-            GameObject labelPanel = CreatePanel("BatteryLabelPanel", batteryPanel.transform, new Vector2(0f, 0.5f), new Vector2(38f, 0f), new Vector2(60f, 40f), Color.clear);
-            labelPanel.GetComponent<Image>().raycastTarget = false;
-            CreateText("BatteryLabel", labelPanel.transform, "PIN", 18, Color.white, TextAnchor.MiddleCenter);
-
-            for (int i = 0; i < 4; i++)
+            Transform root = FindSceneTransformByName("BottomLeft_Battery");
+            if (root == null)
             {
-                GameObject bar = CreatePanel("BatteryBar_" + i, batteryPanel.transform, new Vector2(0f, 0.5f), new Vector2(88f + i * 32f, 0f), new Vector2(26f, 20f), new Color(0.82f, 0.96f, 1f, 1f));
-                batteryBars[i] = bar.GetComponent<Image>();
-                batteryBars[i].raycastTarget = false;
+                Debug.LogError("[GameHUDManager] Không tìm thấy BottomLeft_Battery trong GameplayHUD_Canvas.", this);
+                return;
             }
 
-            GameObject reservePanel = CreatePanel("BatteryReservePanel", batteryPanel.transform, new Vector2(1f, 0.5f), new Vector2(-40f, 0f), new Vector2(64f, 40f), Color.clear);
-            reservePanel.GetComponent<Image>().raycastTarget = false;
-            batteryReserveText = CreateText("BatteryReserveText", reservePanel.transform, "x0", 18, Color.white, TextAnchor.MiddleCenter);
+            batteryPanel = root.gameObject;
             batteryPanel.SetActive(false);
+
+            Transform reserve = FindChildRecursive(root, "Text_BatteryReserve");
+            batteryReserveText = reserve != null ? FindTextComponent(reserve) : null;
+
+            for (int i = 0; i < batteryBars.Length; i++)
+            {
+                Transform bar = FindChildRecursive(root, $"BatteryBar_{i + 1:00}");
+                batteryBars[i] = bar != null ? bar.GetComponent<Image>() : null;
+                if (batteryBars[i] == null)
+                    Debug.LogError($"[GameHUDManager] Thiếu Image BatteryBar_{i + 1:00}.", root);
+                else
+                {
+                    batteryBars[i].raycastTarget = false;
+                    batteryBarOriginalColors[i] = batteryBars[i].color;
+                }
+            }
+
+            if (batteryReserveText == null)
+                Debug.LogError("[GameHUDManager] Không tìm thấy Text_BatteryReserve (Legacy Text).", root);
+
+            lastBatteryBarCount = -1;
+            lastReserveBatteryCount = -1;
+            Debug.Log("[GameHUDManager] SUCCESS: Đã bind Battery HUD từ Scene.", root);
         }
 
         private void BuildTopRightActionBar()
@@ -2138,100 +2755,320 @@ namespace EvoDNA.UI
 
         }
 
-        private void BuildInventoryPopup()
+        private void BindSceneInventoryPanel()
         {
-            inventoryPopupRoot = CreatePanel("InventoryPopup", transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(680f, 600f), new Color(0.05f, 0.08f, 0.12f, 0.96f));
-            AddPanelOutline(inventoryPopupRoot, new Color(0.18f, 0.48f, 0.58f, 0.8f), 2f);
-
-            GameObject titleBar = CreatePanel("TitleBar", inventoryPopupRoot.transform, new Vector2(0.5f, 1f), new Vector2(0f, -32f), new Vector2(640f, 42f), new Color(0.1f, 0.16f, 0.24f, 1f));
-            CreateText("Title", titleBar.transform, "HÀNH TRANG (9 Ô) & TÀI LIỆU THU THẬP", 19, new Color(0.85f, 0.97f, 1f, 1f), TextAnchor.MiddleCenter);
-
-            // 2 nút chuyển Tab: HÀNH TRANG | TÀI LIỆU
-            GameObject tabItemsBtn = CreatePanel("TabItemsBtn", inventoryPopupRoot.transform, new Vector2(0.5f, 1f), new Vector2(-155f, -84f), new Vector2(300f, 38f), new Color(0.16f, 0.48f, 0.56f, 1f));
-            tabItemsBtnBg = tabItemsBtn.GetComponent<Image>();
-            tabItemsBtn.AddComponent<Button>().onClick.AddListener(() => SwitchInventoryTab(false));
-            CreateText("TabItemsLbl", tabItemsBtn.transform, "HÀNH TRANG (9 Ô)", 16, Color.white, TextAnchor.MiddleCenter);
-
-            GameObject tabDocsBtn = CreatePanel("TabDocsBtn", inventoryPopupRoot.transform, new Vector2(0.5f, 1f), new Vector2(155f, -84f), new Vector2(300f, 38f), new Color(0.12f, 0.16f, 0.22f, 1f));
-            tabDocsBtnBg = tabDocsBtn.GetComponent<Image>();
-            tabDocsBtn.AddComponent<Button>().onClick.AddListener(() => SwitchInventoryTab(true));
-            CreateText("TabDocsLbl", tabDocsBtn.transform, "TÀI LIỆU / HỒ SƠ", 16, Color.white, TextAnchor.MiddleCenter);
-
-            // Container Tab 1: Vật phẩm
-            itemsTabContainer = CreatePanel("ItemsTabContainer", inventoryPopupRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -18f), new Vector2(620f, 415f), Color.clear);
-            itemsTabContainer.GetComponent<Image>().raycastTarget = false;
-
-            GameObject emptyObj = CreatePanel("EmptyNotice", itemsTabContainer.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560f, 90f), Color.clear);
-            inventoryEmptyText = CreateText("EmptyText", emptyObj.transform, "Hành trang đang trống!\nNhìn vào vật phẩm bấm [E] để nhặt (hoặc [T] để cất vật đang cầm).", 19, new Color(0.7f, 0.78f, 0.85f, 1f), TextAnchor.MiddleCenter);
-
-            const int maxSlots = 9;
-            for (int i = 0; i < maxSlots; i++)
+            Transform canvas = FindSceneTransformByName("GameplayHUD_Canvas");
+            Transform panel = FindSceneTransformByName("InventoryPanel");
+            if (canvas == null || panel == null)
             {
-                int slotIdx = i;
-                float yPos = 178f - i * 44f;
-                GameObject slotObj = CreatePanel($"InvSlot_{i}", itemsTabContainer.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, yPos), new Vector2(600f, 38f), new Color(0.13f, 0.19f, 0.27f, 1f));
-                slotObj.AddComponent<Button>().onClick.AddListener(() => HandleInventorySlotClicked(slotIdx));
-
-                Text lbl = CreateText("SlotLabel", slotObj.transform, string.Empty, 17, Color.white, TextAnchor.MiddleLeft);
-                RectTransform rt = lbl.GetComponent<RectTransform>();
-                rt.offsetMin = new Vector2(16f, 0f);
-                rt.offsetMax = new Vector2(-12f, 0f);
-
-                slotObj.SetActive(false);
-                inventorySlotObjects.Add(slotObj);
-                inventorySlotLabels.Add(lbl);
-                inventorySlotItemIds.Add(string.Empty);
+                Debug.LogError("[GameHUDManager] Không tìm thấy GameplayHUD_Canvas hoặc InventoryPanel trong Scene. Hãy kiểm tra tên object.", this);
+                return;
             }
 
-            // Container Tab 2: Tài liệu (không chiếm 9 ô chính)
-            docsTabContainer = CreatePanel("DocsTabContainer", inventoryPopupRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -18f), new Vector2(620f, 415f), Color.clear);
-            docsTabContainer.GetComponent<Image>().raycastTarget = false;
-
-            GameObject docsEmptyObj = CreatePanel("DocsEmpty", docsTabContainer.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560f, 90f), Color.clear);
-            docsEmptyText = CreateText("DocsEmptyTxt", docsEmptyObj.transform, "Chưa thu thập tài liệu nào.\nHãy đọc sổ ghi chép, hồ sơ hoặc dữ liệu USB trong trụ sở.", 19, new Color(0.7f, 0.78f, 0.85f, 1f), TextAnchor.MiddleCenter);
-
-            const int maxDocs = 8;
-            for (int i = 0; i < maxDocs; i++)
-            {
-                int docIdx = i;
-                float yPos = 170f - i * 46f;
-                GameObject dObj = CreatePanel($"DocSlot_{i}", docsTabContainer.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, yPos), new Vector2(600f, 40f), new Color(0.15f, 0.18f, 0.24f, 1f));
-                dObj.AddComponent<Button>().onClick.AddListener(() => HandleDocumentSlotClicked(docIdx));
-
-                Text dLbl = CreateText("DocLabel", dObj.transform, string.Empty, 17, new Color(1f, 0.94f, 0.78f, 1f), TextAnchor.MiddleLeft);
-                RectTransform rt = dLbl.GetComponent<RectTransform>();
-                rt.offsetMin = new Vector2(16f, 0f);
-                rt.offsetMax = new Vector2(-12f, 0f);
-
-                dObj.SetActive(false);
-                docSlotObjects.Add(dObj);
-                docSlotLabels.Add(dLbl);
-            }
-            docsTabContainer.SetActive(false);
-
-            CreateButton(inventoryPopupRoot.transform, "ĐÓNG [Tab / Esc]", new Vector2(0f, -264f), new Vector2(260f, 42f), CloseAllOverlayPopups, new Color(0.45f, 0.16f, 0.16f, 1f));
+            sceneInventoryCanvas = canvas;
+            sceneHotbarRoot = FindChildRecursive(canvas, "HotbarRoot");
+            inventoryPopupRoot = panel.gameObject;
             inventoryPopupRoot.SetActive(false);
+
+            Transform resourcesTab = FindChildRecursive(panel, "Tab_Resources");
+            Transform documentsTab = FindChildRecursive(panel, "Tab_Documents");
+            // Trong Scene, trạng thái mặc định được thiết kế là Tài nguyên đang chọn.
+            // Snapshot hai nút để khi đổi tab chỉ hoán đổi sprite/kích thước/màu đã có.
+            resourcesTabVisual = CaptureInventoryTabVisual(resourcesTab);
+            documentsTabVisual = CaptureInventoryTabVisual(documentsTab);
+            Transform grid = FindChildRecursive(panel, "ItemGrid");
+            Transform gridPanel = FindChildRecursive(panel, "ItemGridPanel");
+            itemsTabContainer = gridPanel != null ? gridPanel.gameObject : (grid != null ? grid.gameObject : null);
+            Transform existingDocs = FindChildRecursive(panel, "DocumentsGrid");
+            if (existingDocs == null) existingDocs = FindChildRecursive(panel, "DocumentGrid");
+            if (existingDocs == null) existingDocs = FindChildRecursive(panel, "DocumentsPanel");
+            docsTabContainer = existingDocs != null ? existingDocs.gameObject : null;
+            if (docsTabContainer != null) docsTabContainer.SetActive(false);
+
+            if (resourcesTab != null)
+            {
+                Image bg = resourcesTab.GetComponent<Image>();
+                if (bg != null) tabItemsBtnBg = bg;
+                Button b = resourcesTab.GetComponent<Button>();
+                if (b == null) b = resourcesTab.gameObject.AddComponent<Button>();
+                b.onClick.RemoveAllListeners();
+                b.onClick.AddListener(() => SwitchInventoryTab(false));
+            }
+            if (documentsTab != null)
+            {
+                Image bg = documentsTab.GetComponent<Image>();
+                if (bg != null) tabDocsBtnBg = bg;
+                Button b = documentsTab.GetComponent<Button>();
+                if (b == null) b = documentsTab.gameObject.AddComponent<Button>();
+                b.onClick.RemoveAllListeners();
+                b.onClick.AddListener(() => SwitchInventoryTab(true));
+            }
+
+            sceneInventorySlots.Clear(); sceneInventorySlotIcons.Clear();
+            sceneInventorySlotCounts.Clear(); sceneInventorySelectionBorders.Clear();
+            sceneInventorySlotButtons.Clear();
+            for (int i = 0; i < 9; i++)
+            {
+                Transform slot = FindChildRecursive(grid, $"ItemSlot_{i + 1:00}");
+                if (slot == null) continue;
+                sceneInventorySlots.Add(slot.gameObject);
+                Transform icon = FindChildRecursive(slot, "ItemIcon");
+                Transform count = FindChildRecursive(slot, "ItemCount");
+                Transform border = FindChildRecursive(slot, "SelectionBorder");
+                sceneInventorySlotIcons.Add(icon != null ? icon.GetComponent<Image>() : null);
+                sceneInventorySlotCounts.Add(FindTextComponent(count));
+                sceneInventorySelectionBorders.Add(border != null ? border.GetComponent<Image>() : null);
+                Button slotButton = slot.GetComponent<Button>();
+                if (slotButton == null) slotButton = slot.gameObject.AddComponent<Button>();
+                sceneInventorySlotButtons.Add(slotButton);
+                int index = i;
+                slotButton.onClick.RemoveAllListeners();
+                slotButton.onClick.AddListener(() => SelectHotbarSlot(index));
+                if (sceneInventorySlotCounts[i] != null) SetComponentText(sceneInventorySlotCounts[i], string.Empty);
+                if (sceneInventorySlotIcons[i] != null) sceneInventorySlotIcons[i].gameObject.SetActive(false);
+                if (sceneInventorySelectionBorders[i] != null) sceneInventorySelectionBorders[i].gameObject.SetActive(false);
+            }
+
+            Transform detail = FindChildRecursive(panel, "ItemDetailPanel");
+            if (detail != null)
+            {
+                sceneItemNameText = FindTextComponent(FindChildRecursive(detail, "ItemName"));
+                sceneItemQuantityText = FindTextComponent(FindChildRecursive(detail, "ItemQuantity"));
+                sceneItemDescriptionText = FindTextComponent(FindChildRecursive(detail, "ItemDescription"));
+                // Không can thiệp vào thiết lập hiển thị tên tài liệu.
+                // Giữ nguyên wrapping, overflow, font size và alignment đã cấu hình trong Scene.
+                TMP_Text descriptionLabel = sceneItemDescriptionText as TMP_Text;
+                if (descriptionLabel != null)
+                {
+                    descriptionLabel.enableWordWrapping = true;
+                    descriptionLabel.overflowMode = TextOverflowModes.Overflow;
+                }
+                Transform preview = FindChildRecursive(detail, "ItemPreviewImage");
+                sceneItemPreviewImage = preview != null ? preview.GetComponent<Image>() : null;
+                if (sceneItemPreviewImage != null)
+                {
+                    Button previewButton = sceneItemPreviewImage.GetComponent<Button>();
+                    if (previewButton == null) previewButton = sceneItemPreviewImage.gameObject.AddComponent<Button>();
+                    previewButton.onClick.RemoveAllListeners();
+                    previewButton.onClick.AddListener(OpenSelectedDocumentPreview);
+                }
+            }
+
+            Transform close = FindChildRecursive(panel, "InventoryBackButton");
+            if (close != null)
+            {
+                Button closeButton = close.GetComponent<Button>();
+                if (closeButton == null) closeButton = close.gameObject.AddComponent<Button>();
+                closeButton.onClick.RemoveAllListeners();
+                closeButton.onClick.AddListener(ToggleInventoryPopup);
+            }
+
+            Transform bag = FindSceneTransformByName("BottomLeft_Inventory");
+            if (bag != null)
+            {
+                Button bagButton = bag.GetComponent<Button>();
+                if (bagButton == null) bagButton = bag.gameObject.AddComponent<Button>();
+                bagButton.onClick.RemoveListener(ToggleInventoryPopup);
+                bagButton.onClick.AddListener(ToggleInventoryPopup);
+            }
+            Debug.Log($"[GameHUDManager] Đã bind InventoryPanel Scene: {sceneInventorySlots.Count}/9 slots.", this);
         }
 
-        private void BuildDocumentViewerPopup()
+        private void BindSceneSlotButtonsForItems()
         {
-            documentViewerRoot = CreatePanel("DocumentViewerPopup", transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(740f, 560f), new Color(0.06f, 0.08f, 0.11f, 0.98f));
-            AddPanelOutline(documentViewerRoot, new Color(0.22f, 0.50f, 0.58f, 0.8f), 2f);
+            for (int i = 0; i < sceneInventorySlotButtons.Count; i++)
+            {
+                Button b = sceneInventorySlotButtons[i];
+                if (b == null) continue;
+                int index = i;
+                b.onClick.RemoveAllListeners();
+                b.onClick.AddListener(() => SelectHotbarSlot(index));
+            }
+        }
 
-            GameObject titleBar = CreatePanel("DocTitleBar", documentViewerRoot.transform, new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(700f, 44f), new Color(0.14f, 0.20f, 0.28f, 1f));
-            docViewerTitleText = CreateText("DocTitle", titleBar.transform, "TÀI LIỆU", 19, new Color(1f, 0.92f, 0.62f, 1f), TextAnchor.MiddleCenter);
+        private void BindSceneSlotButtonsForDocuments()
+        {
+            for (int i = 0; i < sceneInventorySlotButtons.Count; i++)
+            {
+                Button b = sceneInventorySlotButtons[i];
+                if (b == null) continue;
+                int index = i;
+                b.onClick.RemoveAllListeners();
+                b.onClick.AddListener(() => SelectDocumentSlot(index));
+            }
+        }
 
-            GameObject bodyBox = CreatePanel("DocBodyBox", documentViewerRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 4f), new Vector2(680f, 390f), new Color(0.09f, 0.11f, 0.15f, 0.95f));
-            docViewerBodyText = CreateText("DocBodyText", bodyBox.transform, string.Empty, 18, new Color(0.92f, 0.95f, 0.98f, 1f), TextAnchor.UpperLeft);
-            docViewerBodyText.fontStyle = FontStyle.Normal;
-            docViewerBodyText.horizontalOverflow = HorizontalWrapMode.Wrap;
-            docViewerBodyText.verticalOverflow = VerticalWrapMode.Overflow;
-            docViewerBodyText.lineSpacing = 1.35f;
-            RectTransform rt = docViewerBodyText.GetComponent<RectTransform>();
-            rt.offsetMin = new Vector2(24f, 18f);
-            rt.offsetMax = new Vector2(-24f, -18f);
+        private void SelectDocumentSlot(int index)
+        {
+            if (boundInventory == null || index < 0 || index >= boundInventory.Documents.Count) return;
+            selectedDocumentDetailIndex = index;
+            RefreshSceneDocumentsUI();
+        }
 
-            CreateButton(documentViewerRoot.transform, "ĐÓNG TÀI LIỆU [Esc]", new Vector2(0f, -242f), new Vector2(280f, 44f), CloseAllOverlayPopups, new Color(0.16f, 0.44f, 0.34f, 1f));
+        private void RefreshSceneDocumentsUI()
+        {
+            if (!showingDocumentsTab || boundInventory == null) return;
+            IReadOnlyList<CollectedDocument> docs = boundInventory.Documents;
+            int visibleCount = Mathf.Min(sceneInventorySlots.Count, docs.Count);
+            for (int i = 0; i < sceneInventorySlots.Count; i++)
+            {
+                bool hasDoc = i < visibleCount;
+                if (sceneInventorySlots[i] != null) sceneInventorySlots[i].SetActive(hasDoc);
+                if (i < sceneInventorySlotIcons.Count && sceneInventorySlotIcons[i] != null)
+                {
+                    Image icon = sceneInventorySlotIcons[i];
+                    Sprite sprite = hasDoc ? docs[i].previewImage : null;
+                    icon.sprite = sprite;
+                    icon.preserveAspect = true;
+                    icon.gameObject.SetActive(hasDoc && sprite != null);
+                }
+                if (i < sceneInventorySlotCounts.Count && sceneInventorySlotCounts[i] != null)
+                {
+                    SetComponentText(sceneInventorySlotCounts[i], string.Empty);
+                    sceneInventorySlotCounts[i].gameObject.SetActive(false);
+                }
+                if (i < sceneInventorySelectionBorders.Count && sceneInventorySelectionBorders[i] != null)
+                    sceneInventorySelectionBorders[i].gameObject.SetActive(hasDoc && i == selectedDocumentDetailIndex);
+            }
+
+            if (selectedDocumentDetailIndex < 0 || selectedDocumentDetailIndex >= docs.Count)
+            {
+                if (sceneItemQuantityText != null) sceneItemQuantityText.gameObject.SetActive(false);
+                SetComponentText(sceneItemNameText, "CHỌN TÀI LIỆU");
+                SetComponentText(sceneItemDescriptionText, "Chọn một tài liệu trong danh sách để xem ảnh.");
+                if (sceneItemPreviewImage != null) sceneItemPreviewImage.gameObject.SetActive(false);
+                return;
+            }
+
+            CollectedDocument doc = docs[selectedDocumentDetailIndex];
+            if (sceneItemQuantityText != null) sceneItemQuantityText.gameObject.SetActive(false);
+            SetComponentText(sceneItemNameText, doc.title);
+            string fullContent = string.IsNullOrWhiteSpace(doc.content) ? "Tài liệu đã thu thập." : doc.content.Trim();
+            SetComponentText(sceneItemDescriptionText, fullContent);
+            if (sceneItemPreviewImage != null)
+            {
+                sceneItemPreviewImage.sprite = doc.previewImage;
+                sceneItemPreviewImage.preserveAspect = true;
+                sceneItemPreviewImage.gameObject.SetActive(doc.previewImage != null);
+            }
+        }
+
+        private void SelectHotbarSlot(int slotIndex)
+        {
+            if (boundInventory == null) boundInventory = FindFirstObjectByType<InventoryManager>();
+            if (boundInventory == null || slotIndex < 0 || slotIndex >= 9) return;
+            IReadOnlyList<InventoryEntry> entries = boundInventory.Items;
+            if (entries == null || slotIndex >= entries.Count || entries[slotIndex].count <= 0) return;
+            boundInventory.SetSelectedHotbarIndex(slotIndex);
+            selectedInventoryDetailIndex = slotIndex;
+            RefreshInventoryUI(boundInventory);
+            UpdateSceneInventoryDetail(slotIndex);
+        }
+
+        private void UpdateSceneInventoryDetail(int selectedIdx)
+        {
+            if (sceneItemQuantityText != null) sceneItemQuantityText.gameObject.SetActive(true);
+            for (int i = 0; i < sceneInventorySlotCounts.Count; i++)
+                if (sceneInventorySlotCounts[i] != null) sceneInventorySlotCounts[i].gameObject.SetActive(true);
+
+            if (boundInventory == null || selectedIdx < 0 || selectedIdx >= boundInventory.Items.Count)
+            {
+                SetComponentText(sceneItemNameText, "CHỌN VẬT PHẨM");
+                SetComponentText(sceneItemQuantityText, "| số lượng: 00");
+                SetComponentText(sceneItemDescriptionText, "Chọn một vật phẩm trong túi đồ để xem thông tin.");
+                if (sceneItemPreviewImage != null) sceneItemPreviewImage.gameObject.SetActive(false);
+                return;
+            }
+            InventoryEntry entry = boundInventory.Items[selectedIdx];
+            SetComponentText(sceneItemNameText, entry.displayName);
+            SetComponentText(sceneItemQuantityText, $"| số lượng: {entry.count:00}");
+            SetComponentText(sceneItemDescriptionText, GetInventoryItemDescription(entry.category));
+            if (sceneItemPreviewImage != null)
+            {
+                sceneItemPreviewImage.sprite = GetHotbarIcon(entry.itemId, entry.category);
+                sceneItemPreviewImage.preserveAspect = true;
+                sceneItemPreviewImage.gameObject.SetActive(sceneItemPreviewImage.sprite != null);
+            }
+        }
+
+        private string GetInventoryItemDescription(ItemCategory category)
+        {
+            switch (category)
+            {
+                case ItemCategory.Ammo: return "Đạn súng ngắn tiêu chuẩn.\n\nR: Nạp đạn.";
+                case ItemCategory.Handgun: return "Súng ngắn, hiệu quả ở tầm gần và trung bình. Tiếng súng có thể thu hút sự chú ý.\n\n1–9: Chọn ô vật phẩm  |  Chuột trái: Bắn  |  R: Nạp đạn.";
+                case ItemCategory.Fuse: return "Cầu chì thay thế, dùng để khôi phục kết nối mạch điện.\n\nE: Tương tác tại vị trí lắp cầu chì.";
+                case ItemCategory.Flashlight: return "Đèn pin giúp quan sát khu vực tối; ánh sáng có thể khiến sinh vật chú ý.\n\nQ: Bật / tắt đèn pin  |  V: Chuyển chế độ UV.";
+                case ItemCategory.Chemical: return "Lọ hóa chất ăn mòn, có thể ném để tác động lên mục tiêu hoặc môi trường phù hợp.\n\nG: Ném khi đang cầm.";
+                case ItemCategory.Knife: return "Dao phẫu thuật dùng để tấn công cận chiến. Độ bền giới hạn tối đa 3 lần đâm.\n\nChuột trái: Tấn công khi đang cầm dao.";
+                case ItemCategory.Bandage: return "Băng gạc cơ bản dùng để xử lý vết thương và hồi phục sức khỏe.";
+                case ItemCategory.Medkit: return "Bộ cứu thương dùng để hồi phục sức khỏe.";
+                case ItemCategory.Wire: return "Dây điện / băng cách điện dùng để sửa chữa hoặc cách điện dây dẫn.\n\nE: Tương tác tại vị trí sửa chữa.";
+                case ItemCategory.USB: return "USB chứa dữ liệu, mật khẩu hoặc nhật ký.\n\nE: Tương tác với máy tính hoặc thiết bị tương thích.";
+                case ItemCategory.Keycard: return "Thẻ từ Ares cấp độ 3, dùng để mở các cửa có đầu đọc tương thích.\n\nE: Sử dụng tại đầu đọc thẻ.";
+                case ItemCategory.Battery: return "Pin dự phòng dùng cho đèn pin. Pin được sử dụng khi bật đèn theo cơ chế trong game.";
+                case ItemCategory.SampleVial: return "Mẫu vật sinh học được thu thập trong khu nghiên cứu. Dùng cho mục tiêu nhiệm vụ.";
+                case ItemCategory.Tool: return "Dụng cụ hỗ trợ thao tác và sửa chữa trong khu nghiên cứu.";
+                default: return "Vật phẩm thu thập được trong khu nghiên cứu.";
+            }
+        }
+
+        private void BindSceneDocumentViewer()
+        {
+            // Dùng trực tiếp giao diện Document Viewer đã dựng trong GameplayHUD_Canvas.
+            Transform canvasRoot = sceneGameplayHudCanvas != null
+                ? sceneGameplayHudCanvas.transform
+                : FindSceneTransformByName("GameplayHUD_Canvas");
+
+            Transform panel = FindChildRecursive(canvasRoot, "DocumentViewerPanel");
+            if (panel == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy DocumentViewerPanel trong GameplayHUD_Canvas.", this);
+                return;
+            }
+
+            documentViewerRoot = panel.gameObject;
+            Transform title = FindChildRecursive(panel, "DocumentTitle");
+            Transform image = FindChildRecursive(panel, "DocumentImage");
+            Transform hint = FindChildRecursive(panel, "DocumentHint");
+            Transform close = FindChildRecursive(panel, "CloseButton");
+
+            docViewerTitleText = title != null ? title.GetComponent<TMP_Text>() : null;
+            docViewerImage = image != null ? image.GetComponent<Image>() : null;
+            docViewerHintText = hint != null ? hint.GetComponent<TMP_Text>() : null;
+
+            if (docViewerTitleText == null)
+                Debug.LogWarning("[GameHUDManager] DocumentTitle thiếu component TextMeshProUGUI.", this);
+            if (docViewerImage == null)
+                Debug.LogWarning("[GameHUDManager] DocumentImage thiếu component Image.", this);
+            if (docViewerHintText == null)
+                Debug.LogWarning("[GameHUDManager] DocumentHint thiếu component TextMeshProUGUI.", this);
+
+            if (close != null)
+            {
+                Button closeButton = close.GetComponent<Button>();
+                if (closeButton != null)
+                {
+                    closeButton.onClick.RemoveListener(CloseDocumentViewer);
+                    closeButton.onClick.AddListener(CloseDocumentViewer);
+                }
+                else
+                {
+                    Debug.LogWarning("[GameHUDManager] CloseButton thiếu component Button.", this);
+                }
+            }
+            else
+            {
+                Debug.LogWarning("[GameHUDManager] Không tìm thấy CloseButton trong DocumentViewerPanel.", this);
+            }
+
+            if (docViewerImage != null)
+            {
+                docViewerImage.preserveAspect = true;
+                docViewerImage.raycastTarget = false;
+            }
+
+            // Panel được thiết kế trong Scene nên chỉ bind và đảm bảo trạng thái ban đầu là đóng.
             documentViewerRoot.SetActive(false);
         }
 
@@ -3446,6 +4283,60 @@ namespace EvoDNA.UI
             return CreateText("Val", toggleBtn.transform, "BẬT", 15, Color.white, TextAnchor.MiddleCenter);
         }
 
+        private void BindSceneGameOverCanvas()
+        {
+            Transform canvasTransform = FindSceneTransformByName("GameOverCanvas");
+            if (canvasTransform == null)
+            {
+                Debug.LogWarning("[GameHUDManager] Không tìm thấy GameOverCanvas trong Scene. Sẽ dùng Game Over UI dự phòng.", this);
+                return;
+            }
+
+            sceneGameOverCanvas = canvasTransform.gameObject;
+            sceneGameOverCanvas.SetActive(false);
+
+            // Gắn chức năng vào hai Button đã được thiết kế thủ công trong Scene.
+            Transform retryTransform = FindChildRecursive(canvasTransform, "RetryButton");
+            Transform mainMenuTransform = FindChildRecursive(canvasTransform, "MainMenuButton");
+
+            Button retryButton = retryTransform != null ? retryTransform.GetComponent<Button>() : null;
+            Button mainMenuButton = mainMenuTransform != null ? mainMenuTransform.GetComponent<Button>() : null;
+
+            if (retryButton != null)
+            {
+                retryButton.onClick.RemoveListener(HandleGameOverRetryClicked);
+                retryButton.onClick.AddListener(HandleGameOverRetryClicked);
+            }
+            else
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy Button component trên RetryButton.", this);
+            }
+
+            if (mainMenuButton != null)
+            {
+                mainMenuButton.onClick.RemoveListener(HandleGameOverMainMenuClicked);
+                mainMenuButton.onClick.AddListener(HandleGameOverMainMenuClicked);
+            }
+            else
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy Button component trên MainMenuButton.", this);
+            }
+
+            Debug.Log("[GameHUDManager] Đã bind GameOverCanvas trong Scene.", this);
+        }
+
+        private void HandleGameOverRetryClicked()
+        {
+            if (GameFlowManager.Instance != null)
+                GameFlowManager.Instance.ReloadFromCheckpoint();
+        }
+
+        private void HandleGameOverMainMenuClicked()
+        {
+            if (GameFlowManager.Instance != null)
+                GameFlowManager.Instance.ReturnToMainMenu();
+        }
+
         private void BuildGameOverScreen()
         {
             gameOverRoot = CreateFullScreenOverlay("GameOverScreen", new Color(0.14f, 0.02f, 0.03f, 0.92f));
@@ -3554,7 +4445,6 @@ namespace EvoDNA.UI
             Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
             Color[] pixels = new Color[width * height];
 
-            // 3 vết cào chéo song song màu đỏ thẫm đặc trưng của Infiltrator
             float[] offsets = { -0.14f, 0.0f, 0.14f };
             float[] widths = { 0.022f, 0.028f, 0.020f };
 
@@ -3566,10 +4456,8 @@ namespace EvoDNA.UI
                     float nx = (float)x / width;
                     float alpha = 0f;
 
-                    // Đường chéo từ góc trên-phải xuống dưới-trái
                     float diag = nx - ny;
                     float along = (nx + ny) * 0.5f;
-                    // Vuốt nhọn 2 đầu vết cào
                     float taper = Mathf.Sin(Mathf.Clamp01((along - 0.12f) / 0.76f) * Mathf.PI);
 
                     if (taper > 0.01f)
@@ -3605,7 +4493,6 @@ namespace EvoDNA.UI
             GameObject frame = CreatePanel("CctvFrame", cctvOverlayRoot.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1060f, 680f), new Color(0.03f, 0.06f, 0.08f, 0.98f));
             AddPanelOutline(frame, new Color(0.22f, 0.80f, 0.76f, 0.90f), 2f);
 
-            // Thanh tiêu đề CCTV trên cùng
             GameObject header = CreatePanel("HeaderBar", frame.transform, new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(1036f, 44f), new Color(0.06f, 0.11f, 0.14f, 1f));
             cctvRecIndicatorText = CreateText("RecLabel", header.transform, "[ REC ]  HỆ THỐNG GIÁM SÁT AN NINH TẦNG 2", 16, new Color(1.0f, 0.24f, 0.22f, 1f), TextAnchor.MiddleLeft);
             RectTransform recRt = cctvRecIndicatorText.GetComponent<RectTransform>();
@@ -3617,7 +4504,6 @@ namespace EvoDNA.UI
             camRt.offsetMin = new Vector2(400f, 0f);
             camRt.offsetMax = new Vector2(-16f, 0f);
 
-            // Màn hình video RenderTexture trực tiếp
             GameObject screenBox = CreatePanel("FeedBox", frame.transform, new Vector2(0.5f, 1f), new Vector2(0f, -296f), new Vector2(960f, 466f), Color.black);
             AddPanelOutline(screenBox, new Color(0.16f, 0.54f, 0.52f, 0.85f), 1.5f);
 
@@ -3632,13 +4518,11 @@ namespace EvoDNA.UI
             cctvFeedRawImage.color = new Color(0.88f, 1.0f, 0.94f, 1f);
             cctvFeedRawImage.raycastTarget = false;
 
-            // Thanh cảnh báo sinh học
             GameObject statusBar = CreatePanel("StatusBanner", frame.transform, new Vector2(0.5f, 1f), new Vector2(0f, -552f), new Vector2(960f, 36f), new Color(0.05f, 0.16f, 0.14f, 0.90f));
             cctvStatusBannerBg = statusBar.GetComponent<Image>();
             cctvStatusBannerBg.raycastTarget = false;
             cctvStatusBannerText = CreateText("StatusText", statusBar.transform, "TRẠNG THÁI AN NINH: ĐANG QUÉT...", 15, new Color(0.42f, 0.96f, 0.72f, 1f), TextAnchor.MiddleCenter);
 
-            // Hàng nút chọn Camera + nút Thoát ở dưới cùng
             float startX = -390f;
             for (int i = 0; i < MaxCctvButtons; i++)
             {
@@ -3681,81 +4565,63 @@ namespace EvoDNA.UI
 
         private void BuildPasscodePopup()
         {
-            // Nền phủ mờ toàn màn hình để tâm ngắm và khung cảnh phía sau không lọt qua bảng số
-            passcodePopupRoot = CreateFullScreenOverlay("PasscodePopup", new Color(0.01f, 0.02f, 0.035f, 0.76f));
-
-            // Thân bảng khóa kim loại tối có viền cyan mảnh sắc nét
-            GameObject card = CreatePanel("PasscodeCard", passcodePopupRoot.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(436f, 584f), new Color(0.055f, 0.075f, 0.105f, 0.98f));
-            AddPanelOutline(card, new Color(0.18f, 0.54f, 0.66f, 0.85f), 2f);
-
-            // Vạch nhấn trên cùng
-            GameObject topAccent = CreatePanel("TopAccent", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, -2f), new Vector2(436f, 4f), new Color(0.24f, 0.82f, 0.90f, 1f));
-            topAccent.GetComponent<Image>().raycastTarget = false;
-
-            // Thanh tiêu đề + Đèn LED báo trạng thái
-            GameObject titleObj = CreatePanel("TitleBar", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, -38f), new Vector2(386f, 52f), new Color(0.09f, 0.13f, 0.19f, 1f));
-            AddPanelOutline(titleObj, new Color(0.16f, 0.28f, 0.38f, 0.85f), 1f);
-
-            GameObject ledObj = CreatePanel("StatusLed", titleObj.transform, new Vector2(0f, 0.5f), new Vector2(22f, 0f), new Vector2(12f, 12f), new Color(0.32f, 0.92f, 0.72f, 1f));
-            passcodeLedImage = ledObj.GetComponent<Image>();
-            passcodeLedImage.raycastTarget = false;
-
-            passcodeTitleText = CreateText("TitleText", titleObj.transform, "BẢNG KHÓA AN NINH", 18, new Color(0.92f, 0.97f, 1f, 1f), TextAnchor.MiddleLeft);
-            RectTransform ptRt = passcodeTitleText.GetComponent<RectTransform>();
-            ptRt.offsetMin = new Vector2(42f, 22f);
-            ptRt.offsetMax = new Vector2(-12f, -2f);
-
-            passcodeSubtitleText = CreateText("SubtitleText", titleObj.transform, "CỬA PHÒNG KHỞI ĐẦU", 12, new Color(0.58f, 0.74f, 0.84f, 1f), TextAnchor.MiddleLeft);
-            passcodeSubtitleText.fontStyle = FontStyle.Normal;
-            RectTransform psRt = passcodeSubtitleText.GetComponent<RectTransform>();
-            psRt.offsetMin = new Vector2(42f, 3f);
-            psRt.offsetMax = new Vector2(-12f, -30f);
-
-            // Màn hình LCD hiển thị mã số
-            GameObject screenObj = CreatePanel("CodeScreen", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, -110f), new Vector2(386f, 70f), new Color(0.015f, 0.038f, 0.045f, 1f));
-            AddPanelOutline(screenObj, new Color(0.14f, 0.46f, 0.52f, 0.85f), 1.5f);
-            passcodeScreenText = CreateText("ScreenText", screenObj.transform, "-  -  -  -  -", 34, new Color(0.32f, 0.96f, 0.68f, 1f), TextAnchor.MiddleCenter);
-
-            // Dòng trạng thái dưới màn hình LCD
-            GameObject statusObj = CreatePanel("StatusBar", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, -162f), new Vector2(386f, 26f), Color.clear);
-            statusObj.GetComponent<Image>().raycastTarget = false;
-            passcodeStatusText = CreateText("StatusText", statusObj.transform, "NHẬP MẬT MÃ 5 CHỮ SỐ ĐỂ MỞ CỬA", 13, new Color(0.65f, 0.90f, 0.98f, 1f), TextAnchor.MiddleCenter);
-
-            // Đường ngăn cách mảnh giữa màn hình và bàn phím
-            GameObject divider = CreatePanel("Divider", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, -182f), new Vector2(386f, 2f), new Color(0.14f, 0.24f, 0.34f, 0.85f));
-            divider.GetComponent<Image>().raycastTarget = false;
-
-            // Lưới phím 3x4 căn theo mép trên để đảm bảo khoảng cách đều và tuyệt đối không đè nút
-            string[] keys = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "XÓA", "0", "OK" };
-            for (int i = 0; i < keys.Length; i++)
+            // Không dựng UI bằng code nữa: sử dụng Canvas MiniQuest1Canvas đã thiết kế trong Scene.
+            Transform root = FindSceneTransformByName("MiniQuest1Root");
+            if (root == null)
             {
-                int row = i / 3;
-                int col = i % 3;
-                float x = (col - 1) * 134f;
-                float y = -222f - row * 70f;
-                string keyLabel = keys[i];
-
-                Color btnColor = keyLabel == "OK" ? new Color(0.11f, 0.44f, 0.27f, 1f)
-                               : keyLabel == "XÓA" ? new Color(0.48f, 0.18f, 0.14f, 1f)
-                               : new Color(0.12f, 0.17f, 0.24f, 1f);
-                Color borderColor = keyLabel == "OK" ? new Color(0.28f, 0.80f, 0.50f, 0.75f)
-                                  : keyLabel == "XÓA" ? new Color(0.84f, 0.36f, 0.28f, 0.75f)
-                                  : new Color(0.24f, 0.36f, 0.48f, 0.75f);
-
-                GameObject keyBtn = CreateTopAnchoredButton(card.transform, keyLabel, new Vector2(x, y), new Vector2(118f, 58f), () =>
-                {
-                    if (keyLabel == "XÓA") onClearClicked?.Invoke();
-                    else if (keyLabel == "OK") onSubmitClicked?.Invoke();
-                    else onDigitClicked?.Invoke(keyLabel[0]);
-                }, btnColor, keyLabel.Length == 1 ? 22 : 17, playDefaultClickSound: false);
-                AddPanelOutline(keyBtn, borderColor, 1.2f);
+                Debug.LogError("[GameHUDManager] Không tìm thấy MiniQuest1Root trong Scene. Mini Quest 1 sẽ không thể mở.", this);
+                return;
             }
 
-            // Nút Đóng tách biệt hẳn phía dưới (cách hàng cuối 42px)
-            GameObject closeBtn = CreateTopAnchoredButton(card.transform, "ĐÓNG [ESC]", new Vector2(0f, -526f), new Vector2(386f, 44f), () => onCloseClicked?.Invoke(), new Color(0.32f, 0.11f, 0.13f, 1f), 16);
-            AddPanelOutline(closeBtn, new Color(0.76f, 0.28f, 0.30f, 0.75f), 1.2f);
+            passcodePopupRoot = root.gameObject;
 
+            for (int i = 0; i < passcodeDigitTexts.Length; i++)
+            {
+                Transform digit = FindChildRecursive(root, $"Digit_{i + 1}");
+                passcodeDigitTexts[i] = digit != null ? digit.GetComponent<TMP_Text>() : null;
+                if (passcodeDigitTexts[i] == null)
+                    Debug.LogError($"[GameHUDManager] Thiếu TMP_Text trên Digit_{i + 1}.", this);
+            }
+
+            Transform status = FindChildRecursive(root, "StatusText");
+            passcodeStatusText = status != null ? status.GetComponent<TMP_Text>() : null;
+            if (passcodeStatusText == null)
+                Debug.LogWarning("[GameHUDManager] Không tìm thấy TMP_Text StatusText. Bảng mã vẫn hoạt động nhưng không hiện thông báo.", this);
+
+            // Nút số 1-9.
+            for (int digit = 1; digit <= 9; digit++)
+            {
+                char digitValue = (char)('0' + digit);
+                BindPasscodeButton(root, $"Button_{digit}", () => onDigitClicked?.Invoke(digitValue));
+            }
+
+            // Ba nút hàng cuối: XÓA, 0, OK.
+            BindPasscodeButton(root, "Button_Delete", () => onClearClicked?.Invoke());
+            BindPasscodeButton(root, "Button_0", () => onDigitClicked?.Invoke('0'));
+            BindPasscodeButton(root, "Button_OK", () => onSubmitClicked?.Invoke());
+            BindPasscodeButton(root, "CloseButton", () => onCloseClicked?.Invoke());
+
+            UpdatePasscodeDisplay(string.Empty, string.Empty, Color.white);
             passcodePopupRoot.SetActive(false);
+        }
+
+        private void BindPasscodeButton(Transform root, string objectName, UnityEngine.Events.UnityAction callback)
+        {
+            Transform buttonTransform = FindChildRecursive(root, objectName);
+            if (buttonTransform == null)
+            {
+                Debug.LogError($"[GameHUDManager] Không tìm thấy nút {objectName} trong MiniQuest1Root.", this);
+                return;
+            }
+
+            Button button = buttonTransform.GetComponent<Button>();
+            if (button == null)
+            {
+                Debug.LogError($"[GameHUDManager] {objectName} chưa có component Button. Hãy dùng UI > Button - TextMeshPro.", buttonTransform);
+                return;
+            }
+
+            button.onClick.AddListener(callback);
         }
 
         private GameObject CreateFullScreenOverlay(string name, Color bgColor)

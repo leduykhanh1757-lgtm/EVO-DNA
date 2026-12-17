@@ -7,10 +7,12 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.SceneManagement;
+using UnityEngine.Video;
 using EvoDNA.AI;
 using EvoDNA.Interaction;
 using EvoDNA.Player;
 using EvoDNA.Systems;
+using EvoDNA.UI;
 
 namespace EvoDNA.EditorTools
 {
@@ -102,6 +104,23 @@ namespace EvoDNA.EditorTools
                 if (GUILayout.Button("Xóa File Tạm SampleScene_Teammate_Floor2.unity (Sau Khi Gộp)", GUILayout.Height(24)))
                 {
                     DeleteTeammateTempScene();
+                }
+            }
+
+            if (File.Exists(UiTempScenePath))
+            {
+                EditorGUILayout.Space(12);
+                EditorGUILayout.LabelField("6. Gộp UI Mới Từ Nhánh feature/ui (HUD, Inventory, GameOver, MiniQuest 1-3)", EditorStyles.boldLabel);
+                EditorGUILayout.HelpBox(
+                    "Phát hiện file tạm SampleScene_UI_Import.unity từ nhánh feature/ui. Bấm nút dưới để nhập toàn bộ Canvas UI mới (GameplayHUD_Canvas, GameOverCanvas, MiniQuest1/2/3Canvas, GameHUD_CanvasManager, ảnh tài liệu) vào SampleScene mà KHÔNG ảnh hưởng Map/Sprint 3.",
+                    MessageType.Warning);
+                if (GUILayout.Button("Gộp Toàn Bộ UI Mới Từ feature/ui Vào SampleScene (1 Cú Bấm)", GUILayout.Height(34)))
+                {
+                    ImportUiCanvasesFromTempScene();
+                }
+                if (GUILayout.Button("Xóa File Tạm SampleScene_UI_Import.unity (Sau Khi Gộp Xong)", GUILayout.Height(24)))
+                {
+                    DeleteUiTempScene();
                 }
             }
 
@@ -851,6 +870,214 @@ namespace EvoDNA.EditorTools
                 cur = cur.parent;
             }
             return path;
+        }
+
+        // =====================================================================
+        // 6. GỘP TOÀN BỘ CANVAS UI MỚI TỪ NHÁNH feature/ui VÀO SampleScene
+        // =====================================================================
+
+        private const string UiTempScenePath = "Assets/Scenes/SampleScene_UI_Import.unity";
+
+        private static bool IsImportableUiRoot(GameObject root)
+        {
+            if (root == null) return false;
+            string n = root.name;
+            string lower = n.ToLowerInvariant();
+
+            // Tuyệt đối không đụng vào Map, Nhân vật, Quái vật, Máy phát điện, Thang máy, Cụm Sprint 3
+            if (lower.Contains("demo_moitruong") ||
+                lower.Contains("firstperson") ||
+                lower.Contains("player_pov") ||
+                lower.Contains("monster") ||
+                lower.Contains("sprint3_") ||
+                lower.Contains("generator") ||
+                lower.Contains("elevator") ||
+                lower.Contains("basement") ||
+                lower.Contains("evodna_quest") ||
+                lower.Contains("chemical"))
+            {
+                return false;
+            }
+
+            if (root.GetComponent<Canvas>() != null ||
+                root.GetComponent<GameHUDManager>() != null ||
+                root.GetComponent<VideoPlayer>() != null ||
+                root.GetComponent<UnityEngine.EventSystems.EventSystem>() != null)
+            {
+                return true;
+            }
+
+            return lower.Contains("canvas") ||
+                   lower.Contains("miniquest") ||
+                   lower.Contains("gameover") ||
+                   lower.Contains("gamehud") ||
+                   lower.Contains("mainmenuvideo");
+        }
+
+        private static void ImportUiCanvasesFromTempScene()
+        {
+            if (Application.isPlaying)
+            {
+                Debug.LogWarning("[UI Merge] Hãy tắt Play Mode trước khi gộp UI!");
+                return;
+            }
+
+            if (!File.Exists(UiTempScenePath))
+            {
+                Debug.LogWarning("[UI Merge] Không tìm thấy file tạm SampleScene_UI_Import.unity.");
+                return;
+            }
+
+            Scene mainScene = EditorSceneManager.GetActiveScene();
+            if (!mainScene.IsValid() || !mainScene.path.EndsWith("SampleScene.unity", System.StringComparison.OrdinalIgnoreCase))
+            {
+                Debug.LogError("[UI Merge] Vui lòng mở SampleScene.unity làm Scene chính trước khi bấm Gộp!");
+                return;
+            }
+
+            Scene uiScene = EditorSceneManager.OpenScene(UiTempScenePath, OpenSceneMode.Additive);
+            if (!uiScene.IsValid())
+            {
+                Debug.LogError("[UI Merge] Không mở được SampleScene_UI_Import.unity!");
+                return;
+            }
+
+            GameObject[] uiRoots = uiScene.GetRootGameObjects();
+            GameObject[] mainRoots = mainScene.GetRootGameObjects();
+
+            // 1. Ghi lại các Sprite ảnh xem trước của DocumentItem từ Scene UI theo documentId
+            Dictionary<string, Sprite> docPreviewById = new Dictionary<string, Sprite>(System.StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < uiRoots.Length; i++)
+            {
+                if (uiRoots[i] == null) continue;
+                DocumentItem[] uiDocs = uiRoots[i].GetComponentsInChildren<DocumentItem>(true);
+                for (int d = 0; d < uiDocs.Length; d++)
+                {
+                    if (uiDocs[d] == null) continue;
+                    SerializedObject dso = new SerializedObject(uiDocs[d]);
+                    SerializedProperty idP = dso.FindProperty("documentId");
+                    SerializedProperty imgP = dso.FindProperty("documentPreviewImage");
+                    if (idP != null && imgP != null && !string.IsNullOrEmpty(idP.stringValue) && imgP.objectReferenceValue is Sprite sp && sp != null)
+                    {
+                        docPreviewById[idP.stringValue] = sp;
+                    }
+                }
+            }
+
+            // 2. Xóa các bản Canvas/HUD cũ trùng tên trong SampleScene rồi chuyển bản UI mới từ uiScene sang SampleScene
+            List<string> importedNames = new List<string>(16);
+            List<GameObject> toMove = new List<GameObject>(16);
+            HashSet<string> incomingNames = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < uiRoots.Length; i++)
+            {
+                GameObject r = uiRoots[i];
+                if (!IsImportableUiRoot(r)) continue;
+                toMove.Add(r);
+                incomingNames.Add(r.name);
+            }
+
+            for (int i = 0; i < mainRoots.Length; i++)
+            {
+                GameObject mr = mainRoots[i];
+                if (mr == null) continue;
+                if (incomingNames.Contains(mr.name) && IsImportableUiRoot(mr))
+                {
+                    Undo.DestroyObjectImmediate(mr);
+                }
+            }
+
+            for (int i = 0; i < toMove.Count; i++)
+            {
+                GameObject uiObj = toMove[i];
+                if (uiObj == null) continue;
+                SceneManager.MoveGameObjectToScene(uiObj, mainScene);
+                Undo.RegisterCreatedObjectUndo(uiObj, "Import UI Root");
+                importedNames.Add(uiObj.name);
+            }
+
+            EditorSceneManager.CloseScene(uiScene, removeScene: true);
+
+            // 3. Gắn lại ảnh preview cho các DocumentItem cùng ID trong SampleScene (Sổ tay Blackwood, Nhật ký ca trực...)
+            int updatedDocs = 0;
+            GameObject[] refreshedRoots = mainScene.GetRootGameObjects();
+            for (int i = 0; i < refreshedRoots.Length; i++)
+            {
+                if (refreshedRoots[i] == null) continue;
+                DocumentItem[] docs = refreshedRoots[i].GetComponentsInChildren<DocumentItem>(true);
+                for (int d = 0; d < docs.Length; d++)
+                {
+                    if (docs[d] == null) continue;
+                    SerializedObject dso = new SerializedObject(docs[d]);
+                    SerializedProperty idP = dso.FindProperty("documentId");
+                    SerializedProperty imgP = dso.FindProperty("documentPreviewImage");
+                    if (idP != null && imgP != null && !string.IsNullOrEmpty(idP.stringValue) &&
+                        docPreviewById.TryGetValue(idP.stringValue, out Sprite sp) && sp != null)
+                    {
+                        imgP.objectReferenceValue = sp;
+                        dso.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(docs[d]);
+                        updatedDocs++;
+                    }
+                }
+            }
+
+            // 4. Đảm bảo kết nối lại GeneratorPuzzleUI <-> GeneratorPuzzle & GeneratorInteraction cho MiniQuest 3
+            GeneratorPuzzle genPuzzle = Object.FindFirstObjectByType<GeneratorPuzzle>(FindObjectsInactive.Include);
+            GeneratorPuzzleUI genUi = Object.FindFirstObjectByType<GeneratorPuzzleUI>(FindObjectsInactive.Include);
+            GeneratorInteraction genInteract = Object.FindFirstObjectByType<GeneratorInteraction>(FindObjectsInactive.Include);
+
+            if (genUi != null && genPuzzle != null)
+            {
+                SerializedObject guiSo = new SerializedObject(genUi);
+                SerializedProperty pProp = guiSo.FindProperty("puzzle");
+                if (pProp != null && pProp.objectReferenceValue == null)
+                {
+                    pProp.objectReferenceValue = genPuzzle;
+                    guiSo.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(genUi);
+                }
+            }
+
+            if (genInteract != null && genUi != null)
+            {
+                SerializedObject giSo = new SerializedObject(genInteract);
+                SerializedProperty uiProp = giSo.FindProperty("generatorPuzzleUI");
+                if (uiProp != null)
+                {
+                    uiProp.objectReferenceValue = genUi;
+                    giSo.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(genInteract);
+                }
+            }
+
+            // 5. Đảm bảo VideoPlayer ở MainMenu chạy bằng UnscaledGameTime
+            VideoPlayer[] vps = Object.FindObjectsByType<VideoPlayer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < vps.Length; i++)
+            {
+                if (vps[i] != null)
+                {
+                    vps[i].timeUpdateMode = VideoTimeUpdateMode.UnscaledGameTime;
+                    EditorUtility.SetDirty(vps[i]);
+                }
+            }
+
+            EditorSceneManager.MarkSceneDirty(mainScene);
+            Debug.Log(
+                $"[UI Merge Hoàn Tất] Đã nhập {importedNames.Count} cụm UI mới từ feature/ui vào SampleScene.unity:\n" +
+                $"   - Danh sách: {string.Join(", ", importedNames)}\n" +
+                $"   - Ảnh minh họa Tài liệu đã đồng bộ: {updatedDocs}\n" +
+                $"Gợi ý: Bấm Ctrl+S lưu SampleScene.unity, chạy Play kiểm tra HUD / Túi đồ / GameOver / MiniQuest 1-2-3, rồi bấm nút 'Xóa File Tạm SampleScene_UI_Import.unity'!");
+        }
+
+        private static void DeleteUiTempScene()
+        {
+            if (Application.isPlaying) return;
+            if (!File.Exists(UiTempScenePath)) return;
+
+            AssetDatabase.DeleteAsset(UiTempScenePath);
+            AssetDatabase.Refresh();
+            Debug.Log("[UI Merge] Đã xóa sạch file tạm SampleScene_UI_Import.unity!");
         }
     }
 }
