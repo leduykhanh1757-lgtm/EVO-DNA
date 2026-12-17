@@ -11,15 +11,14 @@ namespace EvoDNA.Combat
 {
     public class HandgunWeapon : MonoBehaviour
     {
-        public const int MaxReserveAmmo = 18;
+        public const int MaxReserveAmmo = InventoryManager.MaxAmmoCount;
 
         [Header("Unlock State (Phải nhặt mới dùng được)")]
         [SerializeField] private bool hasHandgun = false;
 
         [Header("Handgun Rules (GDD Table 6.5: F Equip, R Reload 2s, LMB Shoot, RMB Aim, 6-round clip)")]
         [SerializeField] private int clipCapacity = 6;
-        [SerializeField] private int currentClipAmmo = 6;
-        [SerializeField] private int reserveAmmo = 12;
+        [SerializeField] private int pickupClipAmmo = 2;
         [SerializeField] private float bulletDamage = 25f;
         [SerializeField] private float fireRange = 30f;
         [SerializeField] private float fireCooldown = 0.8f;
@@ -41,10 +40,13 @@ namespace EvoDNA.Combat
         private PlayerHealth playerHealth;
         private DNAAbilitySystem dnaSystem;
         private KnifeWeapon knifeWeapon;
+        private InventoryManager inventoryManager;
         private Camera mainCamera;
         private GameObject handgunInstance;
         private SimpleShoot simpleShoot;
 
+        // Chưa có súng thì băng luôn rỗng; pickupClipAmmo chỉ được nạp khi nhặt súng lần đầu
+        [System.NonSerialized] private int currentClipAmmo;
         private bool isEquipped;
         private bool isReloading;
         private bool isAiming;
@@ -55,7 +57,10 @@ namespace EvoDNA.Combat
         public bool HasHandgun => hasHandgun;
         public bool IsEquipped => hasHandgun && isEquipped;
         public int CurrentClipAmmo => currentClipAmmo;
-        public int ReserveAmmo => reserveAmmo;
+        // Đạn dự trữ chỉ lưu trong túi đồ, súng không giữ bản sao riêng
+        public int ReserveAmmo => inventoryManager != null
+            ? Mathf.Min(MaxReserveAmmo, inventoryManager.GetCategoryCount(ItemCategory.Ammo))
+            : 0;
 
         private void Awake()
         {
@@ -64,6 +69,7 @@ namespace EvoDNA.Combat
             playerHealth = GetComponent<PlayerHealth>();
             dnaSystem = GetComponent<DNAAbilitySystem>();
             knifeWeapon = GetComponent<KnifeWeapon>();
+            inventoryManager = GetComponent<InventoryManager>();
 
             if (cameraTransform == null && Camera.main != null)
             {
@@ -85,6 +91,21 @@ namespace EvoDNA.Combat
 
             EnsureHandgunViewmodel();
             SetEquipped(false);
+        }
+
+        private void OnEnable()
+        {
+            if (inventoryManager != null) inventoryManager.OnInventoryChanged += HandleInventoryChanged;
+        }
+
+        private void OnDisable()
+        {
+            if (inventoryManager != null) inventoryManager.OnInventoryChanged -= HandleInventoryChanged;
+        }
+
+        private void HandleInventoryChanged()
+        {
+            if (isEquipped) RefreshWeaponHUD();
         }
 
         private void EnsureHandgunViewmodel()
@@ -159,33 +180,36 @@ namespace EvoDNA.Combat
             RefreshWeaponHUD();
         }
 
+        /// <summary>
+        /// savedReserve chỉ giữ để tương thích save cũ: đạn dự trữ được khôi phục cùng túi đồ, không cấp lại ở đây.
+        /// </summary>
         public void RestoreFromCheckpoint(bool savedHasHandgun, int savedClip, int savedReserve)
         {
             hasHandgun = savedHasHandgun;
-            currentClipAmmo = Mathf.Clamp(savedClip, 0, clipCapacity);
-            reserveAmmo = Mathf.Clamp(savedReserve, 0, MaxReserveAmmo);
+            // Save cũ ghi sẵn đạn trong băng dù chưa nhặt súng -> bỏ qua
+            currentClipAmmo = savedHasHandgun ? Mathf.Clamp(savedClip, 0, clipCapacity) : 0;
             isReloading = false;
             isAiming = false;
             recoilOffset = 0f;
             SetEquipped(false);
         }
 
-        public void UnlockHandgun(int bonusReserveAmmo = 0)
+        public void UnlockHandgun()
         {
+            // Chỉ cấp đạn ở lần nhặt đầu, nhặt thêm súng khác không được cộng lại
+            if (!hasHandgun) currentClipAmmo = Mathf.Clamp(pickupClipAmmo, 0, clipCapacity);
             hasHandgun = true;
-            if (bonusReserveAmmo > 0)
-            {
-                reserveAmmo = Mathf.Min(MaxReserveAmmo, reserveAmmo + bonusReserveAmmo);
-            }
             SetEquipped(true);
-            GameHUDManager.Instance.ShowNotification($"Đã nhặt Súng Lục! [F] Rút/Cất | [Chuột Trái] Bắn | [R] Nạp đạn ({currentClipAmmo}/{reserveAmmo})", 2.8f);
+            GameHUDManager.Instance.ShowNotification($"Đã nhặt Súng Lục! [F] Rút/Cất | [Chuột Trái] Bắn | [R] Nạp đạn ({currentClipAmmo}/{ReserveAmmo})", 2.8f);
         }
 
+        /// <summary>
+        /// Chỉ báo số đạn mới. InventoryManager.AddItem gọi hàm này ngay trước khi cộng đạn vào túi.
+        /// </summary>
         public void AddAmmo(int amount)
         {
-            reserveAmmo = Mathf.Min(MaxReserveAmmo, reserveAmmo + Mathf.Max(0, amount));
-            GameHUDManager.Instance.ShowNotification($"+{amount} Đạn súng lục (Dự trữ: {reserveAmmo}/{MaxReserveAmmo})", 2.0f);
-            RefreshWeaponHUD();
+            int newReserve = Mathf.Min(MaxReserveAmmo, ReserveAmmo + Mathf.Max(0, amount));
+            GameHUDManager.Instance.ShowNotification($"+{amount} Đạn súng lục (Dự trữ: {newReserve}/{MaxReserveAmmo})", 2.0f);
         }
 
         private void Update()
@@ -259,7 +283,7 @@ namespace EvoDNA.Combat
             if (currentClipAmmo <= 0)
             {
                 AudioManager.Instance.PlayPistolDryFire();
-                if (reserveAmmo > 0)
+                if (ReserveAmmo > 0)
                 {
                     GameHUDManager.Instance.ShowNotification("Hết đạn trong băng! Bấm [R] để nạp đạn.", 2.0f);
                 }
@@ -323,7 +347,7 @@ namespace EvoDNA.Combat
                 return;
             }
 
-            if (reserveAmmo <= 0)
+            if (ReserveAmmo <= 0)
             {
                 GameHUDManager.Instance.ShowNotification("Không còn đạn dự trữ để nạp!", 1.8f);
                 return;
@@ -339,11 +363,14 @@ namespace EvoDNA.Combat
         {
             isReloading = false;
             int needed = clipCapacity - currentClipAmmo;
-            int toLoad = Mathf.Min(needed, reserveAmmo);
-            currentClipAmmo += toLoad;
-            reserveAmmo -= toLoad;
+            int toLoad = Mathf.Min(needed, ReserveAmmo);
+            // Mỗi viên chỉ vào băng khi đã trừ được 1 viên trong túi
+            for (int i = 0; i < toLoad && inventoryManager.ConsumeFirstOfCategory(ItemCategory.Ammo); i++)
+            {
+                currentClipAmmo++;
+            }
             RefreshWeaponHUD();
-            GameHUDManager.Instance.ShowNotification($"Đã nạp đạn! ({currentClipAmmo}/{reserveAmmo})", 1.8f);
+            GameHUDManager.Instance.ShowNotification($"Đã nạp đạn! ({currentClipAmmo}/{ReserveAmmo})", 1.8f);
         }
 
         private void RefreshWeaponHUD()
@@ -358,7 +385,7 @@ namespace EvoDNA.Combat
             }
 
             string reloadState = isReloading ? "ĐANG NẠP ĐẠN (2s)..." : "[Chuột Trái] Bắn | [Chuột Phải] Ngắm | [R] Nạp | [F] Cất";
-            GameHUDManager.Instance.SetWeaponHUD(true, $"SÚNG LỤC: {currentClipAmmo} / {reserveAmmo}  ({reloadState})");
+            GameHUDManager.Instance.SetWeaponHUD(true, $"SÚNG LỤC: {currentClipAmmo} / {ReserveAmmo}  ({reloadState})");
         }
 
         private void UpdateViewmodelTransform()

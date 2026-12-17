@@ -39,6 +39,15 @@ namespace EvoDNA.Interaction
                     "Túi đồ đã có tối đa 3 viên pin!", 2.0f);
                 return;
             }
+
+            // Túi không nhận được -> giữ nguyên vật phẩm trong Scene, không tính là đã nhặt
+            if (!inv.CanAddItem(itemId, category, amount))
+            {
+                GameHUDManager.Instance.ShowNotification(
+                    "Hành trang đã đầy hoặc đạt giới hạn vật phẩm này!", 2.2f);
+                return;
+            }
+
             inv.AddItem(itemId, displayName, category, amount);
             QuestManager.Instance.OnItemPickedUp(itemId);
             AudioManager.Instance.PlayItemPickup();
