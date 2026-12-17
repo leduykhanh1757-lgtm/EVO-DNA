@@ -50,6 +50,8 @@ public sealed class SettingsRowHoverEffect : MonoBehaviour,
     private bool cachedTmpColor;
     private bool cachedLegacyColor;
 
+    private bool hoverFrameInitialized;
+
     private void Awake()
     {
         hitArea = GetComponent<Image>();
@@ -62,7 +64,13 @@ public sealed class SettingsRowHoverEffect : MonoBehaviour,
         hitArea.raycastTarget = true;
 
         CacheLabelStyle();
+    }
+
+    private void Start()
+    {
+        // Tạo HoverFrame trong Start() thay vì Awake()/OnValidate() để tránh cảnh báo SendMessage của Unity UI
         CreateOrUpdateHoverFrame();
+        hoverFrameInitialized = true;
         RefreshVisual();
     }
 
@@ -70,20 +78,21 @@ public sealed class SettingsRowHoverEffect : MonoBehaviour,
     {
         pointerInside = false;
         selected = false;
-        RefreshVisual();
+        if (hoverFrameInitialized)
+            RefreshVisual();
     }
 
     private void OnDisable()
     {
         pointerInside = false;
         selected = false;
-        RefreshVisual();
+        if (hoverFrameInitialized)
+            RefreshVisual();
     }
 
     private void OnValidate()
     {
-        if (Application.isPlaying)
-            CreateOrUpdateHoverFrame();
+        // Không tạo/SetParent GameObject trong OnValidate để tránh spam cảnh báo SendMessage
     }
 
     public void OnPointerEnter(PointerEventData eventData)

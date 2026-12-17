@@ -1,4 +1,5 @@
 using UnityEngine;
+using EvoDNA.Audio;
 using EvoDNA.Systems;
 using EvoDNA.UI;
 
@@ -8,7 +9,7 @@ namespace EvoDNA.Interaction
     {
         [Header("Item Info")]
         [SerializeField] private string itemId = "sample_vial";
-        [SerializeField] private string displayName = "Ống Mẫu Vật DNA";
+        [SerializeField] private string displayName = "Ống mẫu vật DNA";
         [SerializeField] private ItemCategory category = ItemCategory.SampleVial;
         [SerializeField] private int amount = 1;
 
@@ -32,13 +33,11 @@ namespace EvoDNA.Interaction
             InventoryManager inv = interactor.GetComponent<InventoryManager>();
             if (inv == null) inv = interactor.AddComponent<InventoryManager>();
 
-            if (category == ItemCategory.Battery && !inv.CanAddBattery(amount))
-            {
-                GameHUDManager.Instance.ShowNotification(
-                    "Túi đồ đã có tối đa 3 viên pin!", 2.0f);
+            // Chỉ xử lý hiệu ứng nhặt và ẩn vật phẩm khi InventoryManager xác nhận thêm thành công.
+            if (!inv.AddItem(itemId, displayName, category, amount))
                 return;
-            }
-            inv.AddItem(itemId, displayName, category, amount);
+
+            AudioManager.Instance.PlayItemPickup();
             if (category == ItemCategory.Battery)
             {
                 if (!inv.HasCategory(ItemCategory.Flashlight))

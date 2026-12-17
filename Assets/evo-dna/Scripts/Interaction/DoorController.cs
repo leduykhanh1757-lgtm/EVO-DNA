@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.InputSystem;
+using EvoDNA.Audio;
 using EvoDNA.Player;
 using EvoDNA.Systems;
 using EvoDNA.UI;
@@ -134,7 +135,49 @@ namespace EvoDNA.Interaction
         }
 
         public bool IsOpen => isOpen;
+        public bool IsUnlocked => isUnlocked;
         public bool IsLockedForMonster => (requiresFusePower && !IsElectricPowerUnlocked) || (doorType != DoorType.Normal && !isUnlocked);
+
+        public void RestoreFromCheckpoint(bool savedOpen, bool savedUnlocked)
+        {
+            if (isShowingPopup)
+            {
+                ClosePasscodePopup();
+            }
+
+            wrongPasscodeAttempts = 0;
+            keypadLockoutEndTime = 0f;
+            isBlockedStopped = false;
+            isUnlocked = savedUnlocked;
+            isOpen = savedOpen;
+
+            if (motionMode == DoorMotionMode.RotateHinge)
+            {
+                float targetAngle = savedOpen ? openAngle : 0f;
+                float delta = targetAngle - currentAngle;
+                if (!Mathf.Approximately(delta, 0f))
+                {
+                    currentAngle = targetAngle;
+                    transform.RotateAround(hingeWorldPos, Vector3.up, delta);
+                    SyncAttachedPartsRotate();
+                }
+            }
+            else
+            {
+                currentSlideProgress = savedOpen ? 1f : 0f;
+                Vector3 offset = slideWorldAxis * (slideDirectionSign * slideWorldDistance * currentSlideProgress);
+                transform.position = closedWorldPos + offset;
+                SyncAttachedPartsSlide(offset);
+            }
+
+            UpdateNavObstacleTransform();
+            UpdateNavMeshObstacleState();
+
+            if (isPlayerInsideTrigger)
+            {
+                RefreshDoorPromptUI();
+            }
+        }
 
         /// <summary>
         /// GDD Bảng 8.12: Quái thường mở được cửa thường nhưng KHÔNG mở được cửa khóa.
@@ -580,6 +623,7 @@ namespace EvoDNA.Interaction
                     if (Time.time < keypadLockoutEndTime)
                     {
                         float remain = Mathf.Ceil(keypadLockoutEndTime - Time.time);
+                        AudioManager.Instance.PlayKeypadDenied();
                         GameHUDManager.Instance.ShowNotification($"Bàn phím đang bị khóa an ninh! Chờ {remain:0} giây.", 2.0f);
                         return;
                     }
@@ -593,6 +637,7 @@ namespace EvoDNA.Interaction
                 {
                     isBlockedStopped = false;
                     isOpen = !isOpen;
+                    AudioManager.Instance.PlayDoorToggle(transform.position, motionMode != DoorMotionMode.RotateHinge, isOpen);
                     if (pairedDoor != null)
                     {
                         pairedDoor.SyncOpenStateFromPartner(isOpen, isUnlocked);
@@ -614,11 +659,14 @@ namespace EvoDNA.Interaction
                 {
                     pairedDoor.SyncOpenStateFromPartner(true, true);
                 }
+                AudioManager.Instance.PlayKeypadGranted();
+                AudioManager.Instance.PlayDoorToggle(transform.position, motionMode != DoorMotionMode.RotateHinge, true);
                 RefreshDoorPromptUI();
                 GameHUDManager.Instance.ShowNotification($"Đã quẹt {requiredKeycardName}! Mở {doorTitle}.", 2.0f);
             }
             else
             {
+                AudioManager.Instance.PlayDoorLocked(transform.position);
                 GameHUDManager.Instance.ShowNotification($"Cửa bị khóa! Cần {requiredKeycardName} để mở.", 2.2f);
             }
         }
@@ -634,6 +682,7 @@ namespace EvoDNA.Interaction
         {
             if (!HasPlayerFuse(out InventoryManager inv))
             {
+                AudioManager.Instance.PlayDoorLocked(transform.position);
                 QuestManager.Instance.OnDiscoveredLockedElectricDoor(alreadyHasFuse: false);
                 GameHUDManager.Instance.ShowNotification("Chưa có Hộp Cầu Chì! Hãy tìm & nhặt Hộp Cầu Chì ở Tầng 1 rồi quay lại gắn vào Cửa Điện.", 3.0f);
                 return;
@@ -659,9 +708,21 @@ namespace EvoDNA.Interaction
                         pairedDoor.SyncOpenStateFromPartner(true, true);
                     }
 
+                    AudioManager.Instance.PlayFusePlace(transform.position);
+                    AudioManager.Instance.PlayKeypadGranted();
+                    AudioManager.Instance.PlayDoorToggle(transform.position, motionMode != DoorMotionMode.RotateHinge, true);
                     RefreshDoorPromptUI();
-                    GameHUDManager.Instance.ShowNotification("Nối mạch cầu chì thành công! Cửa Điện đã hoạt động — bấm [E] để đóng/mở bình thường.", 3.5f);
+                    GameHUDManager.Instance.ShowNotification("Nối mạch cầu chì thành công! Cửa Điện đã hoạt động — bấm [E] để đóng/mở bình thường (Đã lưu Checkpoint CP2).", 3.5f);
                     QuestManager.Instance.OnElectricDoorRestored();
+
+                    if (cachedPlayer != null)
+                    {
+                        PlayerHealth ph = cachedPlayer.GetComponent<PlayerHealth>();
+                        if (ph != null)
+                        {
+                            ph.SaveCheckpoint(cachedPlayer.transform.position, cachedPlayer.transform.rotation, "CP2 - Cửa Điện Tầng 1", notify: false);
+                        }
+                    }
                 },
                 onClosed: RefreshDoorPromptUI);
         }
@@ -1108,6 +1169,7 @@ namespace EvoDNA.Interaction
             if (enteredInput.Length < 8)
             {
                 enteredInput += digit;
+                AudioManager.Instance.PlayKeypadBeep();
                 GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, "NHẬP MẬT MÃ ĐỂ MỞ CỬA", new Color(0.8f, 0.95f, 1f, 1f));
             }
         }
@@ -1115,6 +1177,7 @@ namespace EvoDNA.Interaction
         private void ClearDigits()
         {
             enteredInput = string.Empty;
+            AudioManager.Instance.PlayKeypadBeep();
             GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, "NHẬP MẬT MÃ ĐỂ MỞ CỬA", new Color(0.8f, 0.95f, 1f, 1f));
         }
 
@@ -1130,20 +1193,33 @@ namespace EvoDNA.Interaction
                 {
                     pairedDoor.SyncOpenStateFromPartner(true, true);
                 }
+                AudioManager.Instance.PlayKeypadGranted();
+                AudioManager.Instance.PlayDoorToggle(transform.position, motionMode != DoorMotionMode.RotateHinge, true);
                 ClosePasscodePopup();
-                GameHUDManager.Instance.ShowNotification($"Mật mã chính xác ({correctPasscode})! Đã mở {doorTitle}.", 2.4f);
+                GameHUDManager.Instance.ShowNotification($"Mật mã chính xác ({correctPasscode})! Đã mở {doorTitle} (Đã lưu Checkpoint CP1).", 2.8f);
                 QuestManager.Instance.OnStartRoomUnlocked();
+
+                if (cachedPlayer != null)
+                {
+                    PlayerHealth ph = cachedPlayer.GetComponent<PlayerHealth>();
+                    if (ph != null)
+                    {
+                        ph.SaveCheckpoint(cachedPlayer.transform.position, cachedPlayer.transform.rotation, "CP1 - Thoát Phòng Khởi Đầu (97805)", notify: false);
+                    }
+                }
             }
             else
             {
                 wrongPasscodeAttempts++;
                 enteredInput = string.Empty;
+                AudioManager.Instance.PlayKeypadDenied();
 
                 // GDD Bảng 8.3: Nhập sai 3 lần phát còi báo động (bán kính 15m) và khóa bàn phím 10 giây
                 if (wrongPasscodeAttempts >= 3)
                 {
                     wrongPasscodeAttempts = 0;
                     keypadLockoutEndTime = Time.time + 10f;
+                    AudioManager.Instance.PlayKeypadAlarm3D(transform.position, 10f);
                     GameEvents.RaiseNoiseEmitted(transform.position, 15f);
                     ClosePasscodePopup();
                     GameHUDManager.Instance.ShowNotification("SAI MẬT MÃ 3 LẦN! Còi báo động vang lên (bán kính 15m) — Bàn phím bị khóa 10 giây!", 3.5f);
@@ -1152,7 +1228,7 @@ namespace EvoDNA.Interaction
                 {
                     GameHUDManager.Instance.UpdatePasscodeDisplay(
                         enteredInput,
-                        $"SAI MẬT MÃ! ({wrongPasscodeAttempts}/3 lần — Sai 3 lần sẽ báo động)",
+                        $"SAI MẬT MÃ!\n{wrongPasscodeAttempts}/3 lần - Sai 3 lần sẽ báo động",
                         new Color(1f, 0.35f, 0.35f, 1f));
                 }
             }

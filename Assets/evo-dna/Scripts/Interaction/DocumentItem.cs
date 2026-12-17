@@ -14,6 +14,7 @@ namespace EvoDNA.Interaction
         [Header("Document Info")]
         [SerializeField] private string documentId = "doc_blackwood_note";
         [SerializeField] private string documentTitle = "Sổ Ghi Chép - Tiến Sĩ Henry Blackwood";
+        [SerializeField] private Sprite documentPreviewImage;
         [TextArea(5, 12)]
         [SerializeField] private string documentContent =
             "NHẬT KÝ PHÒNG THÍ NGHIỆM SƠ CẤP - TẦNG 1\n\n" +
@@ -48,7 +49,7 @@ namespace EvoDNA.Interaction
                 InventoryManager inv = interactor.GetComponent<InventoryManager>();
                 if (inv != null)
                 {
-                    inv.AddDocument(documentId, documentTitle, documentContent);
+                    inv.AddDocument(documentId, documentTitle, documentContent, documentPreviewImage);
                 }
             }
 
@@ -61,7 +62,7 @@ namespace EvoDNA.Interaction
                 QuestManager.Instance.ActivateOrUpdateQuest(customQuestId, customObjectiveText);
             }
 
-            GameHUDManager.Instance.OpenDocumentViewer(documentTitle, documentContent);
+            GameHUDManager.Instance.OpenDocumentViewer(documentTitle, documentContent, documentPreviewImage);
 
             if (hideWorldObjectAfterRead)
             {

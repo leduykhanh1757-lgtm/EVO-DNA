@@ -38,6 +38,8 @@ public sealed class SettingsCategoryMenuController : MonoBehaviour
 
     private void InitializeMenu()
     {
+        EnsureBindingsPopulated();
+
         if (bindings == null || bindings.Count == 0)
         {
             Debug.LogError("[SettingsCategoryMenuController] Chưa cấu hình Bindings.", this);
@@ -50,7 +52,7 @@ public sealed class SettingsCategoryMenuController : MonoBehaviour
 
             if (binding == null || binding.category == null || binding.contentPage == null)
             {
-                Debug.LogError($"[SettingsCategoryMenuController] Binding {i} chưa gán Category hoặc Content Page.", this);
+                Debug.LogWarning($"[SettingsCategoryMenuController] Binding {i} chưa gán đủ Category hoặc Content Page.", this);
                 continue;
             }
 
@@ -58,6 +60,69 @@ public sealed class SettingsCategoryMenuController : MonoBehaviour
         }
 
         ApplySelection(GetInitialCategory());
+    }
+
+    private void EnsureBindingsPopulated()
+    {
+        if (bindings == null) bindings = new List<CategoryPageBinding>();
+
+        // Tự động tìm & ghép các mục còn thiếu (Đồ họa, Âm thanh, Điều khiển, Màn hình) nếu bị thiếu reference trong Scene
+        Transform canvasRoot = transform.root;
+        SettingsCategoryItem[] allItems = GetComponentsInChildren<SettingsCategoryItem>(true);
+
+        for (int i = 0; i < allItems.Length; i++)
+        {
+            SettingsCategoryItem item = allItems[i];
+            if (item == null) continue;
+
+            CategoryPageBinding existing = null;
+            for (int b = 0; b < bindings.Count; b++)
+            {
+                if (bindings[b] != null && bindings[b].category == item)
+                {
+                    existing = bindings[b];
+                    break;
+                }
+            }
+
+            if (existing != null && existing.contentPage != null) continue;
+
+            GameObject matchedPage = FindMatchingContentPage(canvasRoot, item.name);
+            if (matchedPage == null) continue;
+
+            if (existing != null)
+            {
+                existing.contentPage = matchedPage;
+            }
+            else
+            {
+                bindings.Add(new CategoryPageBinding { category = item, contentPage = matchedPage });
+            }
+        }
+    }
+
+    private static GameObject FindMatchingContentPage(Transform root, string categoryName)
+    {
+        if (root == null || string.IsNullOrEmpty(categoryName)) return null;
+        string lower = categoryName.ToLowerInvariant();
+        string targetPageKey =
+            (lower.Contains("display") || lower.Contains("screen") || lower.Contains("hien") || lower.Contains("manhinh")) ? "page_display" :
+            (lower.Contains("graphic") || lower.Contains("dohoa")) ? "page_graphics" :
+            (lower.Contains("audio") || lower.Contains("sound") || lower.Contains("amthanh")) ? "page_audio" :
+            (lower.Contains("control") || lower.Contains("dieukhien")) ? "page_controls" :
+            string.Empty;
+
+        if (string.IsNullOrEmpty(targetPageKey)) return null;
+
+        Transform[] all = root.GetComponentsInChildren<Transform>(true);
+        for (int i = 0; i < all.Length; i++)
+        {
+            if (all[i] != null && all[i].name.ToLowerInvariant().Contains(targetPageKey))
+            {
+                return all[i].gameObject;
+            }
+        }
+        return null;
     }
 
     private SettingsCategoryItem GetInitialCategory()
