@@ -4,23 +4,26 @@ using EvoDNA.Audio;
 using EvoDNA.Interaction;
 using EvoDNA.Player;
 using EvoDNA.Systems;
-using EvoDNA.UI;
 
 namespace EvoDNA.AI
 {
     /// <summary>
-    /// Sprint 4 - SB10: Cảnh kết thúc game.
-    /// Khi Cửa Thoát Hiểm chính được mở (sau khi đã hạ Subject Zero và quẹt Thẻ Từ Cao Cấp),
-    /// khóa điều khiển người chơi, phát chuỗi thông báo kết thúc + lời cảm ơn (dùng thông báo HUD có sẵn,
-    /// không thêm UI mới), rồi quay về Main Menu.
+    /// Sprint 4 - SB10: Kết thúc game.
+    /// Khi Cửa Thoát Hiểm chính được mở (sau khi đã hạ Subject Zero và quẹt Thẻ Từ Cao Cấp):
+    /// khóa điều khiển người chơi, tắt nhạc trùm, hoàn thành nhiệm vụ thoát hiểm rồi phát sự kiện OnGameCompleted.
+    /// Phần hình ảnh kết thúc (cutscene) do nhóm làm riêng - cutscene đăng ký OnGameCompleted để bắt đầu.
+    /// Không còn màn chữ kết / Credits. Nếu chưa có cutscene nào đăng ký OnGameCompleted,
+    /// tự quay về Main Menu sau noCutsceneReturnDelay giây để người chơi không bị kẹt.
     /// </summary>
     public class EscapeEndingController : MonoBehaviour
     {
         [SerializeField] private DoorController exitDoor;
         [Tooltip("Chờ cửa trượt mở hẳn rồi mới bắt đầu cảnh kết")]
         [SerializeField] private float startDelay = 1.2f;
-        [SerializeField] private float returnToMenuDelay = 16f;
+        [Tooltip("Khi CHƯA có cutscene kết thúc: chờ bấy nhiêu giây rồi về Main Menu")]
+        [SerializeField] private float noCutsceneReturnDelay = 3f;
 
+        /// <summary>Phát khi người chơi thoát qua Cửa Thoát Hiểm - dùng để bắt đầu cutscene kết thúc.</summary>
         public static event System.Action OnGameCompleted;
 
         private bool endingStarted;
@@ -48,18 +51,15 @@ namespace EvoDNA.AI
 
             if (AudioManager.HasInstance) AudioManager.Instance.SetBossMusic(false);
             QuestManager.Instance.CompleteQuest(BossActivationController.QuestEscape, "HOÀN THÀNH: Đã thoát khỏi phòng thí nghiệm", 3f);
+            bool hasCutscene = OnGameCompleted != null;
             OnGameCompleted?.Invoke();
 
-            GameHUDManager.Instance.ShowNotification("Cửa Thoát Hiểm mở ra... Ánh sáng bên ngoài tràn vào hành lang tối.", 4f);
-            yield return new WaitForSeconds(4.2f);
-            GameHUDManager.Instance.ShowNotification("Bạn đã thoát khỏi phòng thí nghiệm EVO-DNA. Nhưng mẫu DNA trong người bạn... vẫn đang tiến hóa.", 5f);
-            yield return new WaitForSeconds(5.2f);
-            GameHUDManager.Instance.ShowNotification("EVO-DNA — HẾT. Cảm ơn bạn đã chơi!", 5f);
-
-            float remain = Mathf.Max(0f, returnToMenuDelay - startDelay - 9.4f);
-            yield return new WaitForSeconds(remain);
-
-            GameFlowManager.Instance.ReturnToMainMenu();
+            // Chưa có cutscene kết thúc -> về Main Menu (không hiện Credits)
+            if (!hasCutscene)
+            {
+                yield return new WaitForSeconds(noCutsceneReturnDelay);
+                GameFlowManager.Instance.ReturnToMainMenu();
+            }
         }
     }
 }
