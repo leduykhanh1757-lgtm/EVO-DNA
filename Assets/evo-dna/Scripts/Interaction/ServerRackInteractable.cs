@@ -21,14 +21,6 @@ namespace EvoDNA.Interaction
 
         public ServerNodeRole NodeRole => nodeRole;
 
-        public void ConfigureNode(ServerNodeRole role, ServerPuzzleController puzzleController, Renderer ledRend, Light ledLight)
-        {
-            nodeRole = role;
-            controller = puzzleController;
-            indicatorRenderer = ledRend;
-            indicatorLight = ledLight;
-        }
-
         public void BindController(ServerPuzzleController puzzleController)
         {
             if (controller == null)

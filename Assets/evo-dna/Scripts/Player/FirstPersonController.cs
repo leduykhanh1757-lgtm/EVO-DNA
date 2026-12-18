@@ -91,6 +91,7 @@ namespace EvoDNA.Player
         private bool wasGroundedLastFrame = true;
 
         public bool IsHidden => isHidden;
+        public bool IsElevatorLocked => isElevatorLocked;
         public bool IsCrouching { get; private set; }
         public bool IsSprinting { get; private set; }
         public bool IsDraggingHeavyProp => isDraggingHeavyProp;
@@ -427,12 +428,6 @@ namespace EvoDNA.Player
 
             dashSpeedMultiplier = postSpeedMultiplier;
             dashBoostEndTime = Time.time + burstDuration + postBoostDuration;
-        }
-
-        public void TriggerDash(float multiplier, float duration)
-        {
-            dashSpeedMultiplier = multiplier;
-            dashBoostEndTime = Time.time + duration;
         }
 
         public void SetDraggingHeavyProp(bool dragging)

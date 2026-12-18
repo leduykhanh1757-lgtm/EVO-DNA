@@ -380,13 +380,6 @@ namespace EvoDNA.Systems
         // CÀI ĐẶT GAME (SETTINGS)
         // =====================================================================
 
-        public void AdjustMasterVolume(float delta)
-        {
-            MasterVolume = Mathf.Clamp01(Mathf.Round((MasterVolume + delta) * 10f) / 10f);
-            ApplySettingsToRuntime();
-            GameHUDManager.Instance.RefreshSettingsPanel(this);
-        }
-
         public void AdjustMouseSensitivity(float delta)
         {
             MouseSensitivity = Mathf.Clamp(Mathf.Round((MouseSensitivity + delta) * 100f) / 100f, 0.05f, 0.50f);
@@ -397,14 +390,6 @@ namespace EvoDNA.Systems
         public void ToggleInvertY()
         {
             InvertMouseY = !InvertMouseY;
-            ApplySettingsToRuntime();
-            GameHUDManager.Instance.RefreshSettingsPanel(this);
-        }
-
-        public void CycleQualityPreset()
-        {
-            int maxLevels = Mathf.Max(1, QualitySettings.names.Length);
-            QualityIndex = (QualityIndex + 1) % maxLevels;
             ApplySettingsToRuntime();
             GameHUDManager.Instance.RefreshSettingsPanel(this);
         }
@@ -541,11 +526,6 @@ namespace EvoDNA.Systems
         public void SetMusicVolume(float value) { MusicVolume = Mathf.Clamp01(value); ApplyAudioChannelVolumes(); }
         public void SetDialogueVolume(float value) { DialogueVolume = Mathf.Clamp01(value); ApplyAudioChannelVolumes(); }
         public void SetBrightness(float value) { Brightness = Mathf.Clamp01(value); GameHUDManager.Instance.RefreshSettingsPanel(this); }
-        public void SetMouseSensitivityNormalized(float value)
-        {
-            MouseSensitivity = Mathf.Lerp(0.05f, 0.50f, Mathf.Clamp01(value));
-            ApplySettingsToRuntime();
-        }
 
         public void CycleQualityPresetBy(int direction)
         {

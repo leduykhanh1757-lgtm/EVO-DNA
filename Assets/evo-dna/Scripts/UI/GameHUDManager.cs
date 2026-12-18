@@ -6,7 +6,6 @@ using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
-using UnityEngine.SceneManagement;
 using UnityEngine.Video;
 using TMPro;
 #if UNITY_EDITOR
@@ -121,7 +120,6 @@ namespace EvoDNA.UI
         // Nhãn viết tắt dự phòng khi vật phẩm chưa được gán Sprite PNG.
         private readonly Text[] hotbarFallbackLabels = new Text[9];
         private readonly string[] hotbarSlotItemIds = new string[9];
-        private bool usingSceneHotbar;
 
         [Serializable]
         private class HotbarIconMapping
@@ -170,6 +168,7 @@ namespace EvoDNA.UI
 
         // Top-left Objective HUD
         private GameObject objectivePanel;
+        private Component objectiveTitleText;
         private Component objectiveText;
         private string lastObjectiveValue = string.Empty;
         private float objectiveAutoHideTimer;
@@ -179,8 +178,6 @@ namespace EvoDNA.UI
         private GameObject inventoryPopupRoot;
         private GameObject itemsTabContainer;
         private GameObject docsTabContainer;
-        private Image tabItemsBtnBg;
-        private Image tabDocsBtnBg;
         private Text inventoryEmptyText;
         private Text docsEmptyText;
         private readonly List<GameObject> inventorySlotObjects = new List<GameObject>(10);
@@ -315,7 +312,6 @@ namespace EvoDNA.UI
         private GameObject gameOverRoot;
         private GameObject settingsRoot;
         private GameObject firstPauseMenuButton;
-        private Texture2D pauseGradientTexture;
         private Sprite pauseHoverSprite;
         private Texture2D pauseHoverTexture;
         private Text settingsVolumeText;
@@ -337,9 +333,14 @@ namespace EvoDNA.UI
         private InventoryManager boundInventory;
         private InteractionRaycast boundInteraction;
 
-        // Passcode Popup UI - bind trực tiếp Canvas MiniQuest1Canvas được thiết kế trong Scene.
+        // Passcode Popup UI - bind trực tiếp Canvas MiniQuest1Canvas được thiết kế trong Scene (hỗ trợ cả 5 và 6 chữ số).
         private GameObject passcodePopupRoot;
-        private readonly TMP_Text[] passcodeDigitTexts = new TMP_Text[5];
+        private readonly TMP_Text[] passcodeDigitTexts = new TMP_Text[6];
+        private readonly Vector2[] passcodeOrigDigitPositions = new Vector2[5];
+        private readonly Vector2[] passcodeOrigDigitSizes = new Vector2[5];
+        private float passcodeOrigFontSize = 36f;
+        private GameObject passcodeSixDigitBackdrop;
+        private int activePasscodeDigitCount = 5;
         private TMP_Text passcodeStatusText;
         private Action<char> onDigitClicked;
         private Action onClearClicked;
@@ -347,7 +348,6 @@ namespace EvoDNA.UI
         private Action onCloseClicked;
 
         private Font defaultFont;
-        private Texture2D bagIconTexture;
 
         private void Awake()
         {
@@ -390,15 +390,10 @@ namespace EvoDNA.UI
 
         private void OnDestroy()
         {
-            if (bagIconTexture != null)
-            {
-                Destroy(bagIconTexture);
-            }
             if (clawSlashTexture != null)
             {
                 Destroy(clawSlashTexture);
             }
-            if (pauseGradientTexture != null) Destroy(pauseGradientTexture);
             // Chỉ Destroy pauseHoverSprite khi nó là sprite tạo động từ pauseHoverTexture (không Destroy asset PNG gốc)
             if (pauseHoverTexture != null)
             {
@@ -1631,6 +1626,8 @@ namespace EvoDNA.UI
                 if (i < sceneInventorySelectionBorders.Count && sceneInventorySelectionBorders[i] != null)
                     sceneInventorySelectionBorders[i].gameObject.SetActive(selected);
             }
+            if (selectedInventoryDetailIndex >= count)
+                selectedInventoryDetailIndex = -1;
             if (!showingDocumentsTab)
                 UpdateSceneInventoryDetail(selectedIdx: selectedInventoryDetailIndex);
             else
@@ -1717,13 +1714,6 @@ namespace EvoDNA.UI
             }
         }
 
-        private void HandleDocumentSlotClicked(int docIndex)
-        {
-            if (boundInventory == null || docIndex < 0 || docIndex >= boundInventory.Documents.Count) return;
-            selectedDocumentDetailIndex = docIndex;
-            RefreshSceneDocumentsUI();
-        }
-
         private void OpenSelectedDocumentPreview()
         {
             if (!showingDocumentsTab || boundInventory == null) return;
@@ -1751,7 +1741,7 @@ namespace EvoDNA.UI
                 if (!string.Equals(lastObjectiveValue, newObjective, StringComparison.Ordinal))
                 {
                     lastObjectiveValue = newObjective;
-                    SetComponentText(objectiveText, newObjective);
+                    ApplyObjectiveTitleAndBody(newObjective, fallbackTitle: "NHIỆM VỤ HIỆN TẠI");
                 }
             }
             else
@@ -1772,9 +1762,40 @@ namespace EvoDNA.UI
 
             objectivePanel.SetActive(true);
             SetComponentColor(objectiveText, new Color(0.42f, 0.96f, 0.58f, 1f));
-            SetComponentText(objectiveText, completedText);
+            if (objectiveTitleText != null)
+            {
+                SetComponentText(objectiveTitleText, "HOÀN THÀNH NHIỆM VỤ");
+                SetComponentText(objectiveText, completedText);
+            }
+            else
+            {
+                SetComponentText(objectiveText, completedText);
+            }
             lastObjectiveValue = completedText;
             objectiveAutoHideTimer = Mathf.Max(0.4f, hideDelaySeconds);
+        }
+
+        private void ApplyObjectiveTitleAndBody(string fullText, string fallbackTitle)
+        {
+            if (objectiveTitleText == null)
+            {
+                SetComponentText(objectiveText, fullText);
+                return;
+            }
+
+            int newlineIdx = fullText.IndexOf('\n');
+            if (newlineIdx > 0)
+            {
+                string header = fullText.Substring(0, newlineIdx).Trim();
+                string body = fullText.Substring(newlineIdx + 1).Trim();
+                SetComponentText(objectiveTitleText, string.IsNullOrEmpty(header) ? fallbackTitle : header);
+                SetComponentText(objectiveText, body);
+            }
+            else
+            {
+                SetComponentText(objectiveTitleText, fallbackTitle);
+                SetComponentText(objectiveText, fullText.Trim());
+            }
         }
 
         public void ClearObjectiveImmediate()
@@ -1855,6 +1876,11 @@ namespace EvoDNA.UI
 
         public void OpenPasscodePopup(string doorTitle, Action<char> digitCallback, Action clearCallback, Action submitCallback, Action closeCallback)
         {
+            OpenPasscodePopup(doorTitle, digitCallback, clearCallback, submitCallback, closeCallback, 5);
+        }
+
+        public void OpenPasscodePopup(string doorTitle, Action<char> digitCallback, Action clearCallback, Action submitCallback, Action closeCallback, int expectedDigitCount)
+        {
             if (passcodePopupRoot == null)
             {
                 Debug.LogError("[GameHUDManager] Không tìm thấy MiniQuest1Root. Hãy kiểm tra MiniQuest1Canvas trong Scene.", this);
@@ -1866,9 +1892,58 @@ namespace EvoDNA.UI
             onSubmitClicked = submitCallback;
             onCloseClicked = closeCallback;
 
-            UpdatePasscodeDisplay(string.Empty, "NHẬP MẬT MÃ 5 CHỮ SỐ", new Color(0.80f, 0.95f, 1f, 1f));
+            ConfigurePasscodeDigitSlots(expectedDigitCount);
+            UpdatePasscodeDisplay(string.Empty, $"NHẬP MẬT MÃ {activePasscodeDigitCount} CHỮ SỐ", new Color(0.80f, 0.95f, 1f, 1f));
             passcodePopupRoot.transform.SetAsLastSibling();
             passcodePopupRoot.SetActive(true);
+        }
+
+        private void ConfigurePasscodeDigitSlots(int digitCount)
+        {
+            activePasscodeDigitCount = Mathf.Clamp(digitCount, 4, passcodeDigitTexts.Length);
+            bool useSixDigits = activePasscodeDigitCount >= 6 && passcodeDigitTexts[5] != null;
+
+            if (passcodeSixDigitBackdrop != null)
+            {
+                passcodeSixDigitBackdrop.SetActive(useSixDigits);
+            }
+
+            if (useSixDigits)
+            {
+                float leftX = passcodeOrigDigitPositions[0].x + 4f;
+                float rightX = passcodeOrigDigitPositions[4].x - 4f;
+                float yPos = passcodeOrigDigitPositions[0].y;
+                float slotW = Mathf.Min(38f, passcodeOrigDigitSizes[0].x);
+                float slotH = passcodeOrigDigitSizes[0].y;
+
+                for (int i = 0; i < 6; i++)
+                {
+                    TMP_Text dt = passcodeDigitTexts[i];
+                    if (dt == null) continue;
+                    dt.gameObject.SetActive(true);
+                    RectTransform rt = dt.rectTransform;
+                    rt.anchoredPosition = new Vector2(Mathf.Lerp(leftX, rightX, i / 5f), yPos);
+                    rt.sizeDelta = new Vector2(slotW, slotH);
+                    dt.fontSize = passcodeOrigFontSize * 0.86f;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    TMP_Text dt = passcodeDigitTexts[i];
+                    if (dt == null) continue;
+                    dt.gameObject.SetActive(i < activePasscodeDigitCount);
+                    RectTransform rt = dt.rectTransform;
+                    rt.anchoredPosition = passcodeOrigDigitPositions[i];
+                    rt.sizeDelta = passcodeOrigDigitSizes[i];
+                    dt.fontSize = passcodeOrigFontSize;
+                }
+                if (passcodeDigitTexts[5] != null)
+                {
+                    passcodeDigitTexts[5].gameObject.SetActive(false);
+                }
+            }
         }
 
         public void UpdatePasscodeDisplay(string currentCode, string statusMsg, Color statusColor)
@@ -1876,19 +1951,20 @@ namespace EvoDNA.UI
             if (passcodePopupRoot == null) return;
 
             string code = currentCode ?? string.Empty;
+            int visibleSlots = Mathf.Clamp(activePasscodeDigitCount, 1, passcodeDigitTexts.Length);
             for (int i = 0; i < passcodeDigitTexts.Length; i++)
             {
                 TMP_Text digitText = passcodeDigitTexts[i];
                 if (digitText == null) continue;
+                if (i >= visibleSlots) continue;
 
                 digitText.text = i < code.Length ? code[i].ToString() : "_";
             }
 
             if (passcodeStatusText != null)
             {
-                // Nếu mã dài hơn 5 chữ số (VD: CĐ5 Phòng Giám Đốc 070300) hiển thị thêm chuỗi đang nhập để người chơi thấy đủ 6 số
                 string finalStatus = statusMsg ?? string.Empty;
-                if (code.Length > passcodeDigitTexts.Length)
+                if (code.Length > visibleSlots)
                 {
                     finalStatus = string.IsNullOrEmpty(finalStatus) ? $"[{code}]" : $"{finalStatus}  [{code}]";
                 }
@@ -2101,8 +2177,13 @@ namespace EvoDNA.UI
             }
 
             objectivePanel = root.gameObject;
+            Transform title = FindChildRecursive(root, "Text_Title");
+            objectiveTitleText = title != null ? FindFirstLegacyText(title) : null;
+            if (objectiveTitleText == null && title != null) objectiveTitleText = FindTextComponent(title);
+
             Transform description = FindChildRecursive(root, "Text_Description");
             objectiveText = FindFirstLegacyText(description != null ? description : root);
+            if (objectiveText == null && description != null) objectiveText = FindTextComponent(description);
             objectivePanel.SetActive(false);
         }
 
@@ -2272,11 +2353,9 @@ namespace EvoDNA.UI
 
             if (TryBindSceneHotbar())
             {
-                usingSceneHotbar = true;
                 return;
             }
 
-            usingSceneHotbar = false;
             Debug.LogError(
                 "[GameHUDManager] Không tìm thấy đủ Slot_01..Slot_09 trong Scene. " +
                 "Hotbar code cũ đã bị vô hiệu hóa để tránh hiển thị thanh trùng. " +
@@ -2729,47 +2808,6 @@ namespace EvoDNA.UI
             lastReserveBatteryCount = -1;
         }
 
-        private void BuildTopRightActionBar()
-        {
-            bagIconTexture = GenerateBackpackIconTexture();
-
-            GameObject bagBtnObj = CreatePanel("Btn_InventoryHUD", transform, new Vector2(1f, 1f), new Vector2(-114f, -44f), new Vector2(194f, 54f), new Color(0.08f, 0.12f, 0.18f, 0.92f));
-            Button bagBtn = bagBtnObj.AddComponent<Button>();
-            bagBtn.onClick.AddListener(ToggleInventoryPopup);
-
-            GameObject iconObj = new GameObject("BagIcon");
-            iconObj.transform.SetParent(bagBtnObj.transform, false);
-            RectTransform iconRt = iconObj.AddComponent<RectTransform>();
-            iconRt.anchorMin = new Vector2(0f, 0.5f);
-            iconRt.anchorMax = new Vector2(0f, 0.5f);
-            iconRt.anchoredPosition = new Vector2(26f, 0f);
-            iconRt.sizeDelta = new Vector2(32f, 32f);
-            RawImage iconImg = iconObj.AddComponent<RawImage>();
-            iconImg.texture = bagIconTexture;
-            iconImg.raycastTarget = false;
-
-            GameObject bagLabelObj = new GameObject("BagLabel");
-            bagLabelObj.transform.SetParent(bagBtnObj.transform, false);
-            RectTransform blRt = bagLabelObj.AddComponent<RectTransform>();
-            blRt.anchorMin = Vector2.zero;
-            blRt.anchorMax = Vector2.one;
-            blRt.offsetMin = new Vector2(46f, 0f);
-            blRt.offsetMax = new Vector2(-34f, 0f);
-            Text bagLabel = bagLabelObj.AddComponent<Text>();
-            bagLabel.font = defaultFont;
-            bagLabel.text = "TÚI / TÀI LIỆU\n[Tab]";
-            bagLabel.fontSize = 14;
-            bagLabel.fontStyle = FontStyle.Bold;
-            bagLabel.color = new Color(0.9f, 0.96f, 1f, 1f);
-            bagLabel.alignment = TextAnchor.MiddleLeft;
-            bagLabel.raycastTarget = false;
-
-            GameObject badgeObj = CreatePanel("BagCountBadge", bagBtnObj.transform, new Vector2(1f, 0.5f), new Vector2(-18f, 0f), new Vector2(28f, 28f), new Color(0.16f, 0.62f, 0.45f, 1f));
-            bagBadgeText = CreateText("BadgeText", badgeObj.transform, "0", 15, Color.white, TextAnchor.MiddleCenter);
-
-
-        }
-
         private void BindSceneInventoryPanel()
         {
             Transform canvas = FindSceneTransformByName("GameplayHUD_Canvas");
@@ -2802,8 +2840,6 @@ namespace EvoDNA.UI
 
             if (resourcesTab != null)
             {
-                Image bg = resourcesTab.GetComponent<Image>();
-                if (bg != null) tabItemsBtnBg = bg;
                 Button b = resourcesTab.GetComponent<Button>();
                 if (b == null) b = resourcesTab.gameObject.AddComponent<Button>();
                 b.onClick.RemoveAllListeners();
@@ -2811,8 +2847,6 @@ namespace EvoDNA.UI
             }
             if (documentsTab != null)
             {
-                Image bg = documentsTab.GetComponent<Image>();
-                if (bg != null) tabDocsBtnBg = bg;
                 Button b = documentsTab.GetComponent<Button>();
                 if (b == null) b = documentsTab.gameObject.AddComponent<Button>();
                 b.onClick.RemoveAllListeners();
@@ -2857,7 +2891,7 @@ namespace EvoDNA.UI
                 TMP_Text descriptionLabel = sceneItemDescriptionText as TMP_Text;
                 if (descriptionLabel != null)
                 {
-                    descriptionLabel.enableWordWrapping = true;
+                    descriptionLabel.textWrappingMode = TextWrappingModes.Normal;
                     descriptionLabel.overflowMode = TextOverflowModes.Overflow;
                 }
                 Transform preview = FindChildRecursive(detail, "ItemPreviewImage");
@@ -3032,12 +3066,12 @@ namespace EvoDNA.UI
                 case ItemCategory.Fuse: return "Cầu chì thay thế, dùng để khôi phục kết nối mạch điện.\n\nE: Tương tác tại vị trí lắp cầu chì.";
                 case ItemCategory.Flashlight: return "Đèn pin giúp quan sát khu vực tối; ánh sáng có thể khiến sinh vật chú ý.\n\nQ: Bật / tắt đèn pin  |  V: Chuyển chế độ UV.";
                 case ItemCategory.Chemical: return "Lọ hóa chất ăn mòn, có thể ném để tác động lên mục tiêu hoặc môi trường phù hợp.\n\nG: Ném khi đang cầm.";
-                case ItemCategory.Knife: return "Dao phẫu thuật dùng để tấn công cận chiến. Độ bền giới hạn tối đa 3 lần đâm.\n\nChuột trái: Tấn công khi đang cầm dao.";
+                case ItemCategory.Knife: return "Dao phẫu thuật dùng để tấn công cận chiến. Độ bền giới hạn tối đa 3 lần đâm, sau khi gãy sẽ tự hủy khỏi hành trang.\n\n1–9: Rút / cất dao  |  Chuột trái: Tấn công khi đang cầm dao.";
                 case ItemCategory.Bandage: return "Băng gạc cơ bản dùng để xử lý vết thương và hồi phục sức khỏe.";
                 case ItemCategory.Medkit: return "Bộ cứu thương dùng để hồi phục sức khỏe.";
                 case ItemCategory.Wire: return "Dây điện / băng cách điện dùng để sửa chữa hoặc cách điện dây dẫn.\n\nE: Tương tác tại vị trí sửa chữa.";
-                case ItemCategory.USB: return "USB chứa dữ liệu, mật khẩu hoặc nhật ký.\n\nE: Tương tác với máy tính hoặc thiết bị tương thích.";
-                case ItemCategory.Keycard: return "Thẻ từ Ares cấp độ 3, dùng để mở các cửa có đầu đọc tương thích.\n\nE: Sử dụng tại đầu đọc thẻ.";
+                case ItemCategory.USB: return "USB chứa dữ liệu, mật khẩu hoặc nhật ký. Bấm phím số [1–9] tương ứng để trích xuất vào mục Tài liệu [Tab], sau đó USB sẽ tự biến mất khỏi hành trang.";
+                case ItemCategory.Keycard: return "Thẻ từ an ninh dùng để mở các cửa có đầu đọc tương thích. Sau khi mở khóa cửa thành công, thẻ sẽ tự biến mất khỏi hành trang.\n\nE: Sử dụng tại đầu đọc thẻ.";
                 case ItemCategory.Battery: return "Pin dự phòng dùng cho đèn pin. Pin được sử dụng khi bật đèn theo cơ chế trong game.";
                 case ItemCategory.SampleVial: return "Mẫu vật sinh học được thu thập trong khu nghiên cứu. Dùng cho mục tiêu nhiệm vụ.";
                 case ItemCategory.Tool: return "Dụng cụ hỗ trợ thao tác và sửa chữa trong khu nghiên cứu.";
@@ -3339,30 +3373,6 @@ namespace EvoDNA.UI
             BuildNewGameConfirmPopup();
             BuildExitConfirmPopup();
             pauseMenuRoot.SetActive(false);
-        }
-
-        private Texture2D CreatePauseGradientTexture()
-        {
-            if (pauseGradientTexture != null) return pauseGradientTexture;
-
-            const int width = 256;
-            pauseGradientTexture = new Texture2D(width, 1, TextureFormat.RGBA32, false);
-            pauseGradientTexture.name = "PauseMenuHorizontalGradient";
-            pauseGradientTexture.wrapMode = TextureWrapMode.Clamp;
-            pauseGradientTexture.filterMode = FilterMode.Bilinear;
-
-            Color left = new Color(0.005f, 0.008f, 0.01f, 0.94f);
-            Color right = new Color(0.78f, 0.79f, 0.80f, 0.58f);
-            for (int x = 0; x < width; x++)
-            {
-                float t = x / (float)(width - 1);
-                // Chuyển sắc mượt, hơi giữ vùng tối lâu hơn ở nửa trái.
-                t = Mathf.SmoothStep(0f, 1f, t);
-                pauseGradientTexture.SetPixel(x, 0, Color.Lerp(left, right, t));
-            }
-
-            pauseGradientTexture.Apply();
-            return pauseGradientTexture;
         }
 
         private Sprite CreatePauseHoverSprite()
@@ -3817,52 +3827,6 @@ namespace EvoDNA.UI
             sceneSettingsCanvas.BroadcastMessage("RefreshValues", SendMessageOptions.DontRequireReceiver);
         }
 
-        private void CreateConfirmPopupButton(
-            Transform parent, string objectName, string label,
-            Vector2 position, Vector2 size, Color accentColor,
-            Color hoverColor, Action onClick)
-        {
-            GameObject buttonObject = new GameObject(
-                objectName, typeof(RectTransform), typeof(Image), typeof(Button));
-            buttonObject.transform.SetParent(parent, false);
-
-            RectTransform rt = buttonObject.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0.5f, 0.5f);
-            rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.anchoredPosition = position;
-            rt.sizeDelta = size;
-
-            Image background = buttonObject.GetComponent<Image>();
-            background.color = new Color(0.005f, 0.008f, 0.008f, 1f);
-            background.raycastTarget = true;
-
-            Outline outline = buttonObject.AddComponent<Outline>();
-            outline.effectColor = accentColor;
-            outline.effectDistance = new Vector2(2f, -2f);
-
-            Button button = buttonObject.GetComponent<Button>();
-            button.transition = Selectable.Transition.None;
-            button.onClick.AddListener(() => onClick?.Invoke());
-
-            Text buttonLabel = CreateText(
-                "Label", buttonObject.transform, label, 30,
-                accentColor, TextAnchor.MiddleCenter);
-            // Đồng bộ kiểu chữ của hai nút với Pause Menu.
-            buttonLabel.font = LoadPauseFont();
-            buttonLabel.fontStyle = FontStyle.Normal;
-            buttonLabel.resizeTextForBestFit = true;
-            buttonLabel.resizeTextMinSize = 24;
-            buttonLabel.resizeTextMaxSize = 30;
-            buttonLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
-            buttonLabel.verticalOverflow = VerticalWrapMode.Truncate;
-
-            ConfirmPopupButtonHover hover =
-                buttonObject.AddComponent<ConfirmPopupButtonHover>();
-            hover.Initialize(background, outline, buttonLabel,
-                accentColor, hoverColor);
-        }
-
         private void OpenNewGameConfirmPopup()
         {
             if (newGameConfirmPopupRoot == null) return;
@@ -3899,14 +3863,6 @@ namespace EvoDNA.UI
             GameFlowManager.Instance.ReturnToMainMenu();
         }
 
-        private void RestartCurrentScene()
-        {
-            Time.timeScale = 1f;
-            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
-        }
-
-
-        // Popup xác nhận khi người chơi chọn "Thoát" trong Pause Menu.
         // Popup xác nhận khi người chơi chọn "Thoát" trong Pause Menu.
         private void BuildExitConfirmPopup()
         {
@@ -4331,33 +4287,6 @@ namespace EvoDNA.UI
             }
         }
 
-        private Text CreateSettingStepperRow(Transform parent, string label, float yPos, Action onMinus, Action onPlus)
-        {
-            GameObject row = CreatePanel("Row_" + label, parent, new Vector2(0.5f, 0.5f), new Vector2(0f, yPos), new Vector2(560f, 46f), new Color(0.10f, 0.14f, 0.20f, 0.92f));
-            Text lbl = CreateText("Lbl", row.transform, label, 16, Color.white, TextAnchor.MiddleLeft);
-            RectTransform rt = lbl.GetComponent<RectTransform>();
-            rt.offsetMin = new Vector2(16f, 0f);
-            rt.offsetMax = new Vector2(-210f, 0f);
-
-            CreateButton(row.transform, "-", new Vector2(130f, 0f), new Vector2(44f, 34f), onMinus, new Color(0.20f, 0.26f, 0.34f, 1f));
-            Text val = CreateTextAt(row.transform, "Val", "100%", 16, new Color(0.45f, 0.96f, 0.84f, 1f), new Vector2(190f, 0f), new Vector2(80f, 34f));
-            CreateButton(row.transform, "+", new Vector2(250f, 0f), new Vector2(44f, 34f), onPlus, new Color(0.20f, 0.26f, 0.34f, 1f));
-            return val;
-        }
-
-        private Text CreateSettingToggleRow(Transform parent, string label, float yPos, Action onToggle)
-        {
-            GameObject row = CreatePanel("Row_" + label, parent, new Vector2(0.5f, 0.5f), new Vector2(0f, yPos), new Vector2(560f, 46f), new Color(0.10f, 0.14f, 0.20f, 0.92f));
-            Text lbl = CreateText("Lbl", row.transform, label, 16, Color.white, TextAnchor.MiddleLeft);
-            RectTransform rt = lbl.GetComponent<RectTransform>();
-            rt.offsetMin = new Vector2(16f, 0f);
-            rt.offsetMax = new Vector2(-210f, 0f);
-
-            GameObject toggleBtn = CreatePanel("ToggleBtn", row.transform, new Vector2(0.5f, 0.5f), new Vector2(190f, 0f), new Vector2(164f, 34f), new Color(0.16f, 0.36f, 0.46f, 1f));
-            toggleBtn.AddComponent<Button>().onClick.AddListener(() => onToggle?.Invoke());
-            return CreateText("Val", toggleBtn.transform, "BẬT", 15, Color.white, TextAnchor.MiddleCenter);
-        }
-
         private void BindSceneGameOverCanvas()
         {
             Transform canvasTransform = FindSceneTransformByName("GameOverCanvas");
@@ -4648,12 +4577,52 @@ namespace EvoDNA.UI
 
             passcodePopupRoot = root.gameObject;
 
-            for (int i = 0; i < passcodeDigitTexts.Length; i++)
+            for (int i = 0; i < 5; i++)
             {
                 Transform digit = FindChildRecursive(root, $"Digit_{i + 1}");
                 passcodeDigitTexts[i] = digit != null ? digit.GetComponent<TMP_Text>() : null;
-                if (passcodeDigitTexts[i] == null)
+                if (passcodeDigitTexts[i] != null)
+                {
+                    passcodeOrigDigitPositions[i] = passcodeDigitTexts[i].rectTransform.anchoredPosition;
+                    passcodeOrigDigitSizes[i] = passcodeDigitTexts[i].rectTransform.sizeDelta;
+                    if (i == 0) passcodeOrigFontSize = passcodeDigitTexts[i].fontSize;
+                }
+                else
+                {
                     Debug.LogError($"[GameHUDManager] Thiếu TMP_Text trên Digit_{i + 1}.", this);
+                }
+            }
+
+            // Tự động nhân bản ô Digit_6 và nền LCD tối (ẩn khi dùng 5 số, bật khi dùng mật mã 6 số như CĐ5 Phòng Giám Đốc 070300)
+            Transform existingDigit6 = FindChildRecursive(root, "Digit_6");
+            if (existingDigit6 != null)
+            {
+                passcodeDigitTexts[5] = existingDigit6.GetComponent<TMP_Text>();
+            }
+            else if (passcodeDigitTexts[4] != null)
+            {
+                Transform codeDisplay = passcodeDigitTexts[4].transform.parent;
+                if (codeDisplay != null)
+                {
+                    GameObject bgObj = new GameObject("SixDigitLcdBackdrop", typeof(RectTransform), typeof(Image));
+                    bgObj.transform.SetParent(codeDisplay, false);
+                    bgObj.transform.SetAsFirstSibling();
+                    RectTransform bgRt = bgObj.GetComponent<RectTransform>();
+                    bgRt.anchorMin = Vector2.zero;
+                    bgRt.anchorMax = Vector2.one;
+                    bgRt.offsetMin = new Vector2(8f, 12f);
+                    bgRt.offsetMax = new Vector2(-8f, -12f);
+                    Image bgImg = bgObj.GetComponent<Image>();
+                    bgImg.color = new Color(0.03f, 0.05f, 0.05f, 0.96f);
+                    bgImg.raycastTarget = false;
+                    bgObj.SetActive(false);
+                    passcodeSixDigitBackdrop = bgObj;
+
+                    GameObject d6Obj = Instantiate(passcodeDigitTexts[4].gameObject, codeDisplay);
+                    d6Obj.name = "Digit_6";
+                    passcodeDigitTexts[5] = d6Obj.GetComponent<TMP_Text>();
+                    d6Obj.SetActive(false);
+                }
             }
 
             Transform status = FindChildRecursive(root, "StatusText");
@@ -4730,37 +4699,6 @@ namespace EvoDNA.UI
             txt.alignment = TextAnchor.MiddleCenter;
             txt.raycastTarget = false;
             return txt;
-        }
-
-        private Texture2D GenerateBackpackIconTexture()
-        {
-            const int size = 32;
-            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            tex.filterMode = FilterMode.Point;
-
-            Color clear = new Color(0f, 0f, 0f, 0f);
-            Color body = new Color(0.25f, 0.72f, 0.56f, 1f);
-            Color dark = new Color(0.12f, 0.38f, 0.30f, 1f);
-            Color buckle = new Color(1f, 0.88f, 0.42f, 1f);
-
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    Color c = clear;
-                    if (y >= 24 && y <= 28 && x >= 11 && x <= 20 && (y >= 27 || x <= 12 || x >= 19)) c = dark;
-                    if (y >= 4 && y <= 24 && x >= 6 && x <= 25) c = body;
-                    if ((y == 4 || y == 24) && x >= 6 && x <= 25) c = dark;
-                    if ((x == 6 || x == 25) && y >= 4 && y <= 24) c = dark;
-                    if (y >= 16 && y <= 17 && x >= 7 && x <= 24) c = dark;
-                    if (y >= 7 && y <= 13 && x >= 10 && x <= 21) c = dark;
-                    if (y >= 15 && y <= 18 && x >= 14 && x <= 17) c = buckle;
-                    tex.SetPixel(x, y, c);
-                }
-            }
-
-            tex.Apply();
-            return tex;
         }
 
         private GameObject CreatePanel(string name, Transform parent, Vector2 anchor, Vector2 anchoredPos, Vector2 size, Color bgColor)
@@ -4859,94 +4797,6 @@ namespace EvoDNA.UI
             Outline outline = target.AddComponent<Outline>();
             outline.effectColor = outlineColor;
             outline.effectDistance = new Vector2(thickness, -thickness);
-        }
-    }
-
-
-    /// <summary>
-    /// Hover riêng cho hai nút xác nhận Game mới.
-    /// Normal: nền đen, chữ màu nhấn và viền phát sáng.
-    /// Hover: nền màu nhấn, chữ đen đậm và ẩn viền.
-    /// </summary>
-    public sealed class ConfirmPopupButtonHover : MonoBehaviour,
-        IPointerEnterHandler, IPointerExitHandler, ISelectHandler, IDeselectHandler
-    {
-        private Image background;
-        private Outline outline;
-        private Text label;
-        private Color accentColor;
-        private Color hoverColor;
-        private bool pointerInside;
-        private bool selected;
-
-        public void Initialize(Image bg, Outline border, Text text,
-            Color normalAccent, Color activeColor)
-        {
-            background = bg;
-            outline = border;
-            label = text;
-            accentColor = normalAccent;
-            hoverColor = activeColor;
-            ApplyNormal();
-        }
-
-        public void OnPointerEnter(PointerEventData eventData)
-        {
-            pointerInside = true;
-            ApplyHover();
-        }
-
-        public void OnPointerExit(PointerEventData eventData)
-        {
-            pointerInside = false;
-            if (selected) ApplyHover();
-            else ApplyNormal();
-        }
-
-        public void OnSelect(BaseEventData eventData)
-        {
-            selected = true;
-            ApplyHover();
-        }
-
-        public void OnDeselect(BaseEventData eventData)
-        {
-            selected = false;
-            if (pointerInside) ApplyHover();
-            else ApplyNormal();
-        }
-
-        private void OnDisable()
-        {
-            pointerInside = false;
-            selected = false;
-            ApplyNormal();
-        }
-
-        private void ApplyNormal()
-        {
-            if (background != null)
-                background.color = new Color(0.005f, 0.008f, 0.008f, 1f);
-            if (outline != null)
-                outline.enabled = true;
-            if (label != null)
-            {
-                label.color = accentColor;
-                label.fontStyle = FontStyle.Normal;
-            }
-        }
-
-        private void ApplyHover()
-        {
-            if (background != null)
-                background.color = hoverColor;
-            if (outline != null)
-                outline.enabled = false;
-            if (label != null)
-            {
-                label.color = Color.black;
-                label.fontStyle = FontStyle.Bold;
-            }
         }
     }
 

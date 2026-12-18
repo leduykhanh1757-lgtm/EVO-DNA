@@ -33,6 +33,7 @@ namespace EvoDNA.Combat
         private PlayerHealth playerHealth;
         private DNAAbilitySystem dnaSystem;
         private HandgunWeapon handgunWeapon;
+        private InventoryManager inventoryManager;
         private GameObject knifeInstance;
 
         private bool isKnifeEquipped;
@@ -50,6 +51,7 @@ namespace EvoDNA.Combat
             fpController = GetComponent<FirstPersonController>();
             playerHealth = GetComponent<PlayerHealth>();
             dnaSystem = GetComponent<DNAAbilitySystem>();
+            inventoryManager = GetComponent<InventoryManager>();
 
             if (cameraTransform == null && Camera.main != null)
             {
@@ -252,8 +254,28 @@ namespace EvoDNA.Combat
                     if (currentDurability <= 0)
                     {
                         AudioManager.Instance.PlayKnifeBreak();
-                        SetEquipped(false);
-                        GameHUDManager.Instance.ShowNotification("Dao đã gãy sau 3 lần đâm! Hãy tìm dao khác.", 2.6f);
+
+                        // Xóa ngay con dao đã gãy khỏi hành trang 9 ô để trả lại slot trống
+                        if (inventoryManager == null) inventoryManager = GetComponent<InventoryManager>();
+                        if (inventoryManager != null)
+                        {
+                            inventoryManager.ConsumeFirstOfCategory(ItemCategory.Knife);
+                        }
+
+                        if (inventoryManager != null && inventoryManager.HasCategory(ItemCategory.Knife))
+                        {
+                            // Nếu còn dao dự phòng trong túi thì tự đổi sang con mới
+                            currentDurability = maxDurability;
+                            RefreshWeaponHUD();
+                            GameHUDManager.Instance.ShowNotification($"Dao đã gãy! Đã chuyển sang dao dự phòng ({currentDurability}/{maxDurability}).", 2.4f);
+                        }
+                        else
+                        {
+                            hasKnife = false;
+                            currentDurability = 0;
+                            SetEquipped(false);
+                            GameHUDManager.Instance.ShowNotification("Dao đã gãy sau 3 lần đâm và bị hủy khỏi túi đồ! Hãy tìm dao khác.", 2.6f);
+                        }
                     }
                 }
             }

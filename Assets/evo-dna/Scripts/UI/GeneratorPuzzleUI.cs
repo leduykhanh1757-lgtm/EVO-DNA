@@ -130,7 +130,7 @@ namespace EvoDNA.UI
             }
 
             if (puzzle == null)
-                puzzle = FindObjectOfType<GeneratorPuzzle>();
+                puzzle = FindFirstObjectByType<GeneratorPuzzle>();
 
             if (progressText == null || statusText == null || closeButton == null || puzzleGrid == null || puzzle == null)
             {

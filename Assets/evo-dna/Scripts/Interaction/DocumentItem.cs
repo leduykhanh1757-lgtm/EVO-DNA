@@ -60,14 +60,6 @@ namespace EvoDNA.Interaction
             }
         }
 
-        public void ConfigureDocument(string id, string title, string content, bool triggerStartQuest = false)
-        {
-            documentId = id;
-            documentTitle = title;
-            documentContent = content;
-            triggerStartRoomQuestOnRead = triggerStartQuest;
-        }
-
         public string GetInteractPrompt()
         {
             return $"[E] Đọc tài liệu: {documentTitle}";

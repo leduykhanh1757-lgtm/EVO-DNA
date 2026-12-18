@@ -37,11 +37,6 @@ namespace EvoDNA.EditorTools
             }
         }
 
-        public static void Menu_SyncAudioLibrary()
-        {
-            SyncAudioLibrary(logSummary: true);
-        }
-
         public static AudioLibrary SyncAudioLibrary(bool logSummary)
         {
             if (!AssetDatabase.IsValidFolder(ResourcesDir))

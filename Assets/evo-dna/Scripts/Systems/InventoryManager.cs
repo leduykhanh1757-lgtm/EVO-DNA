@@ -276,7 +276,7 @@ namespace EvoDNA.Systems
             }
 
             DraggableProp prop = stack.Pop();
-            ConsumeItemCount(itemId, 1);
+            ConsumeItemCountInternal(itemId, 1, discardStoredProps: false);
             return prop;
         }
 
@@ -343,6 +343,34 @@ namespace EvoDNA.Systems
                     return true;
                 }
 
+                // USB dữ liệu -> Xem thông tin giải mã, lưu vĩnh viễn vào mục Tài liệu [Tab] và xóa khỏi 9 ô hành trang
+                if (entry.category == ItemCategory.USB)
+                {
+                    bool hasFuse = HasCategoryExcluding(ItemCategory.Fuse, "item_generator_fuse") || HasItem("item_fuse");
+                    QuestManager.Instance.OnReadUsbClue(hasFuse);
+                    string usbBody = "DỮ LIỆU TRÍCH XUẤT TỪ USB BẢO MẬT\n\n" +
+                                     "- Mã mở khóa cửa phòng thí nghiệm sơ cấp: 97805\n" +
+                                     "- Hệ thống Cửa Điện Tầng 1 đã bị ngắt mạch an toàn. Cần tìm Hộp Cầu Chì và nối lại mạch màu trực tiếp tại Cửa Điện để khôi phục hoạt động.";
+                    Sprite usbSprite = GameHUDManager.ResolveDocumentSprite("doc_usb_security");
+                    AddDocument("doc_usb_security", "Dữ Liệu USB Bảo Mật", usbBody, usbSprite);
+                    ConsumeItemCount(itemId, 1);
+                    GameHUDManager.Instance.OpenDocumentViewer("Dữ Liệu USB Bảo Mật", usbBody, usbSprite);
+                    GameHUDManager.Instance.ShowNotification("Đã trích xuất dữ liệu USB vào mục Tài liệu [Tab] và gỡ USB khỏi hành trang.", 2.8f);
+                    return true;
+                }
+
+                // Tài liệu lẻ lỡ cất vào 9 ô hành trang -> Chuyển sang mục Tài liệu [Tab] và giải phóng slot
+                if (!string.IsNullOrEmpty(entry.itemId) && entry.itemId.StartsWith("doc_", StringComparison.OrdinalIgnoreCase))
+                {
+                    Sprite docSprite = GameHUDManager.ResolveDocumentSprite(entry.itemId);
+                    string docTitle = string.IsNullOrEmpty(entry.displayName) ? "Tài Liệu Mật" : entry.displayName;
+                    string docBody = $"Tài liệu đã được lưu vào mục Tài liệu [Tab]: {docTitle}.";
+                    AddDocument(entry.itemId, docTitle, docBody, docSprite);
+                    ConsumeItemCount(itemId, 1);
+                    GameHUDManager.Instance.OpenDocumentViewer(docTitle, docBody, docSprite);
+                    return true;
+                }
+
                 // Vật thể 3D cất từ màn chơi (Bình hóa chất, chai lọ...) -> Lấy ra tay
                 if (HasStoredPropInstance(itemId))
                 {
@@ -352,20 +380,6 @@ namespace EvoDNA.Systems
                         GameHUDManager.Instance.ShowNotification($"Đã lấy {entry.displayName} ra tay ([G] Ném | [E] Đặt xuống).", 1.8f);
                         return true;
                     }
-                }
-
-                // USB dữ liệu -> Xem thông tin giải mã & lưu vào mục Tài liệu
-                if (entry.category == ItemCategory.USB)
-                {
-                    bool hasFuse = HasCategory(ItemCategory.Fuse) || HasItem("item_fuse");
-                    QuestManager.Instance.OnReadUsbClue(hasFuse);
-                    string usbBody = "DỮ LIỆU TRÍCH XUẤT TỪ USB BẢO MẬT\n\n" +
-                                     "- Mã mở khóa cửa phòng thí nghiệm sơ cấp: 97805\n" +
-                                     "- Hệ thống Cửa Điện Tầng 1 đã bị ngắt mạch an toàn. Cần tìm Hộp Cầu Chì và nối lại mạch màu trực tiếp tại Cửa Điện để khôi phục hoạt động.";
-                    Sprite usbSprite = GameHUDManager.ResolveDocumentSprite("doc_usb_security");
-                    AddDocument("doc_usb_security", "Dữ Liệu USB Bảo Mật", usbBody, usbSprite);
-                    GameHUDManager.Instance.OpenDocumentViewer("Dữ Liệu USB Bảo Mật", usbBody, usbSprite);
-                    return false;
                 }
 
                 if (entry.category == ItemCategory.Flashlight)
@@ -423,11 +437,53 @@ namespace EvoDNA.Systems
 
         public bool ConsumeFirstOfCategory(ItemCategory category)
         {
+            return ConsumeFirstOfCategoryExcluding(category, null);
+        }
+
+        public bool ConsumeFirstOfCategoryExcluding(ItemCategory category, string excludedItemId)
+        {
             for (int i = 0; i < items.Count; i++)
             {
                 if (items[i].category == category && items[i].count > 0)
                 {
+                    if (!string.IsNullOrEmpty(excludedItemId) &&
+                        string.Equals(items[i].itemId, excludedItemId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
                     return ConsumeItemCount(items[i].itemId, 1);
+                }
+            }
+            return false;
+        }
+
+        public bool HasCategoryExcluding(ItemCategory category, string excludedItemId)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].category == category && items[i].count > 0)
+                {
+                    if (!string.IsNullOrEmpty(excludedItemId) &&
+                        string.Equals(items[i].itemId, excludedItemId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool ConsumeItemByKey(string itemKey, int amount = 1)
+        {
+            if (string.IsNullOrEmpty(itemKey) || amount <= 0) return false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].count >= amount &&
+                    (string.Equals(items[i].itemId, itemKey, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(items[i].displayName, itemKey, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return ConsumeItemCount(items[i].itemId, amount);
                 }
             }
             return false;
@@ -449,14 +505,17 @@ namespace EvoDNA.Systems
                 }
 
                 int take = Mathf.Min(remaining, items[i].count);
+                string consumedId = items[i].itemId;
                 InventoryEntry updated = items[i];
                 updated.count -= take;
                 remaining -= take;
                 consumedTotal += take;
 
+                DiscardStoredPropRefs(consumedId, take);
+
                 if (updated.count <= 0)
                 {
-                    items.RemoveAt(i);
+                    RemoveItemAtAndAdjustSelection(i);
                 }
                 else
                 {
@@ -475,15 +534,29 @@ namespace EvoDNA.Systems
 
         public bool ConsumeItemCount(string itemId, int amount = 1)
         {
+            return ConsumeItemCountInternal(itemId, amount, discardStoredProps: true);
+        }
+
+        private bool ConsumeItemCountInternal(string itemId, int amount, bool discardStoredProps)
+        {
+            if (string.IsNullOrEmpty(itemId) || amount <= 0) return false;
+
             for (int i = 0; i < items.Count; i++)
             {
-                if (items[i].itemId == itemId && items[i].count >= amount)
+                if (string.Equals(items[i].itemId, itemId, StringComparison.OrdinalIgnoreCase) && items[i].count >= amount)
                 {
+                    string exactId = items[i].itemId;
                     InventoryEntry updated = items[i];
                     updated.count -= amount;
+
+                    if (discardStoredProps)
+                    {
+                        DiscardStoredPropRefs(exactId, amount);
+                    }
+
                     if (updated.count <= 0)
                     {
-                        items.RemoveAt(i);
+                        RemoveItemAtAndAdjustSelection(i);
                     }
                     else
                     {
@@ -494,6 +567,30 @@ namespace EvoDNA.Systems
                 }
             }
             return false;
+        }
+
+        private void RemoveItemAtAndAdjustSelection(int index)
+        {
+            items.RemoveAt(index);
+            if (SelectedHotbarIndex == index)
+            {
+                SelectedHotbarIndex = -1;
+            }
+            else if (SelectedHotbarIndex > index)
+            {
+                SelectedHotbarIndex--;
+            }
+        }
+
+        private void DiscardStoredPropRefs(string itemId, int count)
+        {
+            if (string.IsNullOrEmpty(itemId) || count <= 0) return;
+            if (!storedPropInstances.TryGetValue(itemId, out Stack<DraggableProp> stack) || stack == null) return;
+
+            for (int c = 0; c < count && stack.Count > 0; c++)
+            {
+                stack.Pop();
+            }
         }
 
         public int GetCategoryCount(ItemCategory category)

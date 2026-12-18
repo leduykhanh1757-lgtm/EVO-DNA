@@ -45,12 +45,6 @@ namespace EvoDNA.Interaction
         public bool IsCardActivated => isCardActivated;
         public bool IsActivatingCard => isActivatingCard;
 
-        public void RegisterManagedNodes(ServerRackInteractable[] nodes)
-        {
-            managedNodes = nodes;
-            RefreshAllNodeVisuals();
-        }
-
         private void Awake()
         {
             if (managedNodes == null || managedNodes.Length == 0)

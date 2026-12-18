@@ -28,12 +28,6 @@ namespace EvoDNA.Interaction
 
         public bool IsActivated => isActivated;
 
-        public void ConfigureVisuals(Renderer ledRenderer, Light ledLight)
-        {
-            statusLedRenderer = ledRenderer;
-            statusLight = ledLight;
-        }
-
         private void Awake()
         {
             if (statusLedRenderer != null && statusLedRenderer.sharedMaterial != null)

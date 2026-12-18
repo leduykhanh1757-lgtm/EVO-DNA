@@ -52,7 +52,6 @@ namespace EvoDNA.AI
         [SerializeField] private float walkSpeed = 2.0f;
         [SerializeField] private float chaseSpeed = 5.2f;
         [SerializeField] private Transform[] patrolPoints;
-        [SerializeField] private float patrolRadius = 8f;
         [SerializeField] private float waitAtPointTime = 2.0f;
         [Tooltip("Tắt mặc định: Quái không tự mở cửa, chỉ người chơi bấm [E] mới mở được.")]
         [SerializeField] private bool canOpenUnlockedDoors = false;
@@ -72,6 +71,7 @@ namespace EvoDNA.AI
         private Animator animator;
         private NavMeshAgent navAgent;
         private Collider selfCollider;
+        private FirstPersonController playerController;
         private Transform playerTransform;
         private PlayerHealth playerHealth;
         private Renderer[] meshRenderers;
@@ -90,6 +90,7 @@ namespace EvoDNA.AI
         private MonsterState currentState = MonsterState.Patrol;
         private Vector3 spawnOrigin;
         private Vector3 targetDestination;
+        private Vector3 lastKnownPlayerPos;
         private Vector3 lastIssuedNavDestination;
         private float repathTimer;
         private float doorCheckTimer;
@@ -117,6 +118,9 @@ namespace EvoDNA.AI
         private float uvRevealLingerTimer;
         private float lastUvRevealAlertTime = -99f;
         private float currentInfiltratorAlpha = 1f;
+        private float lastAppliedInfiltratorAlpha = -1f;
+        private bool lastAppliedInfiltratorUvGlow;
+        private bool hasAppliedInfiltratorVisuals;
         private readonly List<Material> infiltratorClonedMaterials = new List<Material>(8);
         private readonly List<Color> infiltratorBaseColors = new List<Color>(8);
         private bool infiltratorMaterialsReady;
@@ -172,25 +176,6 @@ namespace EvoDNA.AI
             ? MonsterAbilityType.CrawlerDash
             : MonsterAbilityType.InfiltratorCloak;
         public MonsterVariant Variant => variant;
-
-        /// <summary>
-        /// Cấu hình nhanh 1 quái vật (kể cả khi nhân đôi từ Crawler Tầng 1) thành Bóng Ma Sinh Học Tàng Hình (Infiltrator - Sprint 3.1).
-        /// </summary>
-        public void ConfigureAsInfiltrator(float customMaxHealth = 85f)
-        {
-            variant = MonsterVariant.Infiltrator_Floor2;
-            maxHealth = customMaxHealth;
-            currentHealth = customMaxHealth;
-            walkSpeed = 2.25f;
-            chaseSpeed = 5.4f;
-            sightRange = 11.5f;
-            sightAngle = 125f;
-            hearingMultiplier = 1.15f;
-            attackDamage = 28f;
-            attackCooldown = 1.65f;
-            infiltratorCloakAlpha = 0.07f;
-            infiltratorCctvAlpha = 0.48f;
-        }
 
         private void Awake()
         {
@@ -252,11 +237,11 @@ namespace EvoDNA.AI
 
         private void Start()
         {
-            FirstPersonController player = FindFirstObjectByType<FirstPersonController>();
-            if (player != null)
+            playerController = FindFirstObjectByType<FirstPersonController>();
+            if (playerController != null)
             {
-                playerTransform = player.transform;
-                playerHealth = player.GetComponent<PlayerHealth>();
+                playerTransform = playerController.transform;
+                playerHealth = playerController.GetComponent<PlayerHealth>();
             }
 
             float scale = Mathf.Max(0.5f, transform.localScale.y);
@@ -274,6 +259,9 @@ namespace EvoDNA.AI
                 DiscoverWalkableWaypointsAcrossMap(scale);
             }
 
+            // Đẩy nhẹ quái Tầng 2 (Infiltrator) lùi sâu vào hành lang nếu bị đặt sát ngay trước cửa thang máy
+            RelocateAwayFromElevatorDoorIfNeeded(scale);
+
             PickNextPatrolPoint();
             SetupMonster3DIdleAudio();
             if (variant == MonsterVariant.Infiltrator_Floor2)
@@ -281,6 +269,69 @@ namespace EvoDNA.AI
                 InitializeInfiltratorMaterials();
                 currentInfiltratorAlpha = infiltratorCloakAlpha;
                 ApplyInfiltratorVisuals(currentInfiltratorAlpha, false);
+            }
+        }
+
+        private void RelocateAwayFromElevatorDoorIfNeeded(float scale)
+        {
+            if (variant != MonsterVariant.Infiltrator_Floor2) return;
+            if (!ElevatorController.IsNearAnyElevatorDoor(transform.position, 6.5f)) return;
+
+            Vector3 chosenPos = Vector3.zero;
+            bool found = false;
+
+            // Ưu tiên chọn 1 waypoint hợp lệ trên cùng tầng nằm sâu trong hành lang (cách cửa thang máy > 7m)
+            for (int i = 0; i < discoveredWaypoints.Count; i++)
+            {
+                Vector3 wp = discoveredWaypoints[i];
+                if (Mathf.Abs(wp.y - transform.position.y) > 1.5f * scale) continue;
+                if (ElevatorController.IsNearAnyElevatorDoor(wp, 7.0f)) continue;
+
+                float dSqr = (wp - transform.position).sqrMagnitude;
+                if (dSqr >= 36f && dSqr <= 324f && IsPointReachableWithCompletePath(wp))
+                {
+                    chosenPos = wp;
+                    found = true;
+                    break;
+                }
+            }
+
+            // Dự phòng: lấy điểm trên NavMesh dọc hành lang trung tâm Tầng 2 (+Z từ cửa thang máy)
+            if (!found)
+            {
+                Vector3[] fallbackOffsets =
+                {
+                    new Vector3(-6.0f, 0f, 7.5f),
+                    new Vector3(0.0f, 0f, 7.5f),
+                    new Vector3(-11.0f, 0f, 6.5f),
+                    new Vector3(5.5f, 0f, 7.0f)
+                };
+                for (int i = 0; i < fallbackOffsets.Length; i++)
+                {
+                    Vector3 probe = transform.position + fallbackOffsets[i];
+                    if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 3.5f * scale, NavMesh.AllAreas) &&
+                        Mathf.Abs(hit.position.y - transform.position.y) <= 1.5f * scale &&
+                        !ElevatorController.IsNearAnyElevatorDoor(hit.position, 6.5f))
+                    {
+                        chosenPos = hit.position;
+                        found = true;
+                        break;
+                    }
+                }
+            }
+
+            if (found)
+            {
+                if (navAgent != null && navAgent.isActiveAndEnabled && navAgent.isOnNavMesh)
+                {
+                    navAgent.Warp(chosenPos);
+                }
+                else
+                {
+                    transform.position = chosenPos;
+                }
+                spawnOrigin = chosenPos;
+                lastProgressCheckPos = chosenPos;
             }
         }
 
@@ -341,6 +392,11 @@ namespace EvoDNA.AI
 
             mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            if (mat.HasProperty(EmissionColorId))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor(EmissionColorId, Color.black);
+            }
             mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
         }
 
@@ -363,22 +419,6 @@ namespace EvoDNA.AI
             idleLoopSource.volume = 0.42f;
             idleLoopSource.dopplerLevel = 0f;
             idleLoopSource.Play();
-        }
-
-        private int CountDistantReachableWaypoints(float scale)
-        {
-            int reachable = 0;
-            float minDistSqr = (10f * scale) * (10f * scale);
-            for (int i = 0; i < discoveredWaypoints.Count; i++)
-            {
-                Vector3 diff = discoveredWaypoints[i] - transform.position;
-                diff.y = 0f;
-                if (diff.sqrMagnitude >= minDistSqr && IsPointReachableWithCompletePath(discoveredWaypoints[i]))
-                {
-                    reachable++;
-                }
-            }
-            return reachable;
         }
 
         private void DiscoverWalkableWaypointsAcrossMap(float scale)
@@ -675,6 +715,7 @@ namespace EvoDNA.AI
 
             if (CanSeePlayer(scale))
             {
+                lastKnownPlayerPos = playerTransform.position;
                 if (currentState != MonsterState.Chase && currentState != MonsterState.Attack)
                 {
                     currentState = MonsterState.Chase;
@@ -932,11 +973,20 @@ namespace EvoDNA.AI
                 return;
             }
 
-            if (playerTransform == null || isPlayerHidden)
+            if (playerTransform == null || isPlayerHidden || IsPlayerProtectedInElevator())
             {
                 sawPlayerHide = false;
-                currentState = MonsterState.Investigate;
+                lostSightTimer = 0f;
                 stateTimer = 0f;
+                if (IsPlayerProtectedInElevator())
+                {
+                    currentState = MonsterState.Patrol;
+                    PickNextPatrolPoint();
+                }
+                else
+                {
+                    currentState = MonsterState.Investigate;
+                }
                 return;
             }
 
@@ -944,15 +994,30 @@ namespace EvoDNA.AI
             if (hasLOS)
             {
                 lostSightTimer = 0f;
-                targetDestination = playerTransform.position;
+                lastKnownPlayerPos = playerTransform.position;
+                targetDestination = lastKnownPlayerPos;
             }
             else
             {
                 lostSightTimer += Time.deltaTime;
-                // GDD 8.3: Quái mất dấu khi không nhìn thấy liên tục 8 giây -> chuyển sang tìm kiếm xung quanh
+                // Cho phép bám góc cua rất ngắn (0.5s), sau đó chỉ chạy tới vị trí nhìn thấy cuối cùng (không nhìn xuyên tường 8s)
+                if (lostSightTimer <= 0.5f)
+                {
+                    lastKnownPlayerPos = playerTransform.position;
+                }
+
                 if (lostSightTimer <= sightLossChaseSeconds)
                 {
-                    targetDestination = playerTransform.position;
+                    targetDestination = lastKnownPlayerPos;
+                    Vector3 toLast = lastKnownPlayerPos - transform.position;
+                    toLast.y = 0f;
+                    if (lostSightTimer > 1.0f && toLast.sqrMagnitude <= (1.35f * scale) * (1.35f * scale))
+                    {
+                        lostSightTimer = 0f;
+                        currentState = MonsterState.Investigate;
+                        stateTimer = 0f;
+                        return;
+                    }
                 }
                 else
                 {
@@ -991,9 +1056,17 @@ namespace EvoDNA.AI
 
         private void UpdateAttack(float scale)
         {
-            if (playerTransform == null || isPlayerHidden || !HasClearLineOfSightToPlayer(scale))
+            if (playerTransform == null || isPlayerHidden || IsPlayerProtectedInElevator() || !HasClearLineOfSightToPlayer(scale))
             {
-                currentState = MonsterState.Investigate;
+                if (IsPlayerProtectedInElevator())
+                {
+                    currentState = MonsterState.Patrol;
+                    PickNextPatrolPoint();
+                }
+                else
+                {
+                    currentState = MonsterState.Investigate;
+                }
                 stateTimer = 0f;
                 return;
             }
@@ -1027,7 +1100,7 @@ namespace EvoDNA.AI
             animator.SetTrigger(isJumpAttack ? JumpAttackHash : SwipeAttackHash);
             AudioManager.Instance.PlayMonsterAttack(transform.position);
 
-            if (playerHealth != null && !isPlayerHidden)
+            if (playerHealth != null && !isPlayerHidden && !IsPlayerProtectedInElevator())
             {
                 playerHealth.TakeDamage(attackDamage);
                 if (variant == MonsterVariant.Infiltrator_Floor2 && EvoDNA.UI.GameHUDManager.HasInstance)
@@ -1292,7 +1365,7 @@ namespace EvoDNA.AI
                             continue;
                         }
 
-                        if (IsPointReachableWithCompletePath(candidate))
+                        if (!ElevatorController.IsNearAnyElevatorDoor(candidate, 4.5f) && IsPointReachableWithCompletePath(candidate))
                         {
                             previousPatrolPoint = targetDestination;
                             SetAgentDestination(candidate, forceRepath: true);
@@ -1309,6 +1382,7 @@ namespace EvoDNA.AI
                 Vector3 probe = transform.position + new Vector3(rnd.x, 0f, rnd.y);
                 if (NavMesh.SamplePosition(probe, out NavMeshHit navHit, 3f * scale, NavMesh.AllAreas) &&
                     Mathf.Abs(navHit.position.y - transform.position.y) < 1.5f * scale &&
+                    !ElevatorController.IsNearAnyElevatorDoor(navHit.position, 4.5f) &&
                     IsPointReachableWithCompletePath(navHit.position))
                 {
                     previousPatrolPoint = targetDestination;
@@ -1375,9 +1449,23 @@ namespace EvoDNA.AI
             return false;
         }
 
+        private bool IsPlayerProtectedInElevator()
+        {
+            if (playerTransform == null) return false;
+            if (ElevatorManager.IsAnyElevatorTravelling) return true;
+            if (playerController != null && playerController.IsElevatorLocked) return true;
+            return ElevatorController.IsPlayerSafeInsideElevator(playerTransform.position);
+        }
+
         private bool CanSeePlayer(float scale)
         {
-            if (playerTransform == null || isPlayerHidden)
+            if (playerTransform == null || isPlayerHidden || IsPlayerProtectedInElevator())
+            {
+                return false;
+            }
+
+            // Không phát hiện người chơi ở tầng khác xuyên qua sàn/trần
+            if (Mathf.Abs(playerTransform.position.y - transform.position.y) > 3.2f)
             {
                 return false;
             }
@@ -1402,22 +1490,50 @@ namespace EvoDNA.AI
 
         private bool HasClearLineOfSightToPlayer(float scale)
         {
-            if (playerTransform == null)
+            if (playerTransform == null || IsPlayerProtectedInElevator())
             {
                 return false;
             }
 
-            // Kiểm tra Line-of-Sight (Tầm nhìn thực tế): Không nhìn/đánh xuyên tường hoặc cửa đang đóng
-            Vector3 eyePos = transform.position + Vector3.up * (1.45f * scale);
-            Vector3 targetPos = playerTransform.position + Vector3.up * (1.0f * scale);
-            Vector3 rayDir = targetPos - eyePos;
-            float dist = rayDir.magnitude;
-            if (dist <= 0.01f)
+            if (Mathf.Abs(playerTransform.position.y - transform.position.y) > 3.2f)
             {
-                return true;
+                return false;
             }
 
-            int hitCount = Physics.RaycastNonAlloc(eyePos, rayDir / dist, sightHits, dist, ~0, QueryTriggerInteraction.Ignore);
+            // Kiểm tra Line-of-Sight 2 chiều (từ thân quái -> người chơi VÀ ngược lại) để chống hoàn toàn lỗi
+            // quái áp sát tường/cửa mỏng rồi nhìn xuyên mặt sau (backface) của MeshCollider.
+            Vector3 flatToPlayer = playerTransform.position - transform.position;
+            flatToPlayer.y = 0f;
+            Vector3 backOffset = flatToPlayer.sqrMagnitude > 0.01f
+                ? -flatToPlayer.normalized * (0.28f * scale)
+                : Vector3.zero;
+
+            Vector3 eyePos = transform.position + backOffset + Vector3.up * (1.35f * scale);
+            Vector3 targetPos = playerTransform.position + Vector3.up * (1.35f * scale);
+
+            if (IsSegmentBlockedByWorld(eyePos, targetPos))
+            {
+                return false;
+            }
+
+            if (IsSegmentBlockedByWorld(targetPos, eyePos))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool IsSegmentBlockedByWorld(Vector3 from, Vector3 to)
+        {
+            Vector3 rayDir = to - from;
+            float dist = rayDir.magnitude;
+            if (dist <= 0.02f)
+            {
+                return false;
+            }
+
+            int hitCount = Physics.RaycastNonAlloc(from, rayDir / dist, sightHits, dist, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hitCount; i++)
             {
                 Collider c = sightHits[i].collider;
@@ -1425,20 +1541,29 @@ namespace EvoDNA.AI
                 {
                     continue;
                 }
-                if (c.transform == playerTransform || c.transform.IsChildOf(playerTransform))
+                if (playerTransform != null && (c.transform == playerTransform || c.transform.IsChildOf(playerTransform)))
                 {
                     continue;
                 }
-                // Có tường/cửa/vật cản chắn giữa mắt quái vật và người chơi
-                return false;
+                return true;
             }
 
-            return true;
+            return false;
         }
 
         private void HandleNoiseHeard(Vector3 noisePos, float noiseRadius)
         {
             if (IsStunned || currentState == MonsterState.Dead || currentState == MonsterState.Chase || currentState == MonsterState.Attack)
+            {
+                return;
+            }
+
+            // Bỏ qua tiếng động từ tầng khác hoặc bên trong cabin thang máy đã đóng kín
+            if (Mathf.Abs(noisePos.y - transform.position.y) > 3.2f)
+            {
+                return;
+            }
+            if (IsPlayerProtectedInElevator() || ElevatorController.IsPlayerSafeInsideElevator(noisePos))
             {
                 return;
             }
@@ -1485,14 +1610,15 @@ namespace EvoDNA.AI
                 return;
             }
 
-            if (!isUVActive)
+            if (!isUVActive || IsPlayerProtectedInElevator())
             {
                 isRevealedByUV = false;
                 return;
             }
 
             float scale = Mathf.Max(0.5f, transform.localScale.y);
-            Vector3 toMonster = (transform.position + Vector3.up * (0.95f * scale)) - lightTransform.position;
+            Vector3 monsterTarget = transform.position + Vector3.up * (0.95f * scale);
+            Vector3 toMonster = monsterTarget - lightTransform.position;
             float distSqr = toMonster.sqrMagnitude;
             if (distSqr > range * range)
             {
@@ -1504,21 +1630,9 @@ namespace EvoDNA.AI
             bool inCone = angle <= spotAngle * 0.62f;
             if (inCone)
             {
-                // Kiểm tra vật cản tường chắn tia đèn UV để không soi xuyên tường
-                float dist = Mathf.Sqrt(distSqr);
-                bool blockedByWall = false;
-                if (dist > 0.2f)
-                {
-                    int hits = Physics.RaycastNonAlloc(lightTransform.position, toMonster / dist, sightHits, dist - 0.15f, ~0, QueryTriggerInteraction.Ignore);
-                    for (int i = 0; i < hits; i++)
-                    {
-                        Collider c = sightHits[i].collider;
-                        if (c == null || c == selfCollider || c.transform.IsChildOf(transform)) continue;
-                        if (playerTransform != null && (c.transform == playerTransform || c.transform.IsChildOf(playerTransform))) continue;
-                        blockedByWall = true;
-                        break;
-                    }
-                }
+                // Kiểm tra vật cản tường 2 chiều chắn tia đèn UV để không soi xuyên tường hoặc cửa thang máy
+                bool blockedByWall = IsSegmentBlockedByWorld(lightTransform.position, monsterTarget) ||
+                                     IsSegmentBlockedByWorld(monsterTarget, lightTransform.position);
 
                 if (!blockedByWall)
                 {
@@ -1574,7 +1688,16 @@ namespace EvoDNA.AI
             float dt = currentState == MonsterState.Dead ? 1f : Mathf.Min(1f, Time.deltaTime * infiltratorFadeSpeed);
             currentInfiltratorAlpha = Mathf.MoveTowards(currentInfiltratorAlpha, targetAlpha, dt);
 
-            ApplyInfiltratorVisuals(currentInfiltratorAlpha, revealedByLight && currentState != MonsterState.Dead);
+            bool uvGlow = revealedByLight && currentState != MonsterState.Dead;
+            if (!hasAppliedInfiltratorVisuals ||
+                Mathf.Abs(currentInfiltratorAlpha - lastAppliedInfiltratorAlpha) > 0.002f ||
+                uvGlow != lastAppliedInfiltratorUvGlow)
+            {
+                hasAppliedInfiltratorVisuals = true;
+                lastAppliedInfiltratorAlpha = currentInfiltratorAlpha;
+                lastAppliedInfiltratorUvGlow = uvGlow;
+                ApplyInfiltratorVisuals(currentInfiltratorAlpha, uvGlow);
+            }
         }
 
         private void ApplyInfiltratorVisuals(float alpha, bool uvGlowActive)
@@ -1755,6 +1878,7 @@ namespace EvoDNA.AI
             isPlayerHidden = false;
             isRevealedByUV = false;
             uvRevealLingerTimer = 0f;
+            hasAppliedInfiltratorVisuals = false;
             hasIssuedDestination = false;
             stuckTimer = 0f;
             currentHealth = Mathf.Clamp(savedHp, 0f, maxHealth);

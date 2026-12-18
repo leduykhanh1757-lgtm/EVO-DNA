@@ -244,11 +244,6 @@ namespace EvoDNA.Player
             return false;
         }
 
-        public bool TryHeal()
-        {
-            return TryStartSmartHeal();
-        }
-
         public bool TryHealSpecific(bool useMedkit)
         {
             if (isDead || isHealing) return false;
@@ -278,11 +273,6 @@ namespace EvoDNA.Player
             if (fpController != null) fpController.SetHealingLock(true);
             AudioManager.Instance.PlayMedkitUse();
             return true;
-        }
-
-        public void SetBloodTexture(Texture2D tex)
-        {
-            bloodOverlayTexture = tex;
         }
 
         public bool CanAddMedkit(int count = 1) => medkitCount + count <= MaxMedkitStack;

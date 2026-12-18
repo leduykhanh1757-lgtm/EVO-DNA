@@ -23,12 +23,6 @@ namespace EvoDNA.Interaction
 
         public string StationName => stationName;
 
-        public void ConfigureStation(string newName, float musicRadius = 5.5f)
-        {
-            stationName = newName;
-            safeRoomMusicRadius = Mathf.Max(2.0f, musicRadius);
-        }
-
         private void Update()
         {
             if (!enableSafeRoomMusic) return;

@@ -111,6 +111,8 @@ namespace EvoDNA.Interaction
         [SerializeField] private bool autoPopupOnTriggerEnter = true;
         [SerializeField] private string requiredKeycardId = "keycard_lab";
         [SerializeField] private string requiredKeycardName = "Thẻ Từ Ra Vào";
+        [Tooltip("Tự động xóa thẻ từ khỏi hành trang sau khi đã quẹt mở khóa cửa.")]
+        [SerializeField] private bool consumeKeycardOnUse = true;
         [Tooltip("Bật cho các cửa electric_door: Phải phá/sửa Hộp Cầu Chì Tầng 1 thì cửa điện mới hoạt động")]
         [SerializeField] private bool requiresFusePower = false;
         [Tooltip("Bật cho cửa Phòng Server Tầng 2 (CĐ6): Phải bấm nút Gỡ Phong Tỏa trong Phòng Giám Đốc mới mở được")]
@@ -153,22 +155,6 @@ namespace EvoDNA.Interaction
         public float OpenAngle => openAngle;
         public bool FlipHingeEdge => flipHingeEdge;
         public DoorController PairedDoor => pairedDoor;
-
-        public void ToggleFlipHingeEdge()
-        {
-            flipHingeEdge = !flipHingeEdge;
-            openAngle = -openAngle;
-        }
-
-        public void SetPairedDoor(DoorController partner)
-        {
-            pairedDoor = partner;
-        }
-
-        public void SetAttachedParts(Transform[] parts)
-        {
-            attachedParts = parts;
-        }
 
         public bool IsOpen => isOpen;
         public bool IsUnlocked => isUnlocked;
@@ -246,69 +232,12 @@ namespace EvoDNA.Interaction
             isOpen = openState;
         }
 
-        public void ConfigureDoor(
-            DoorType type,
-            string title,
-            Transform hinge,
-            float angle = 90f,
-            string code = "97805",
-            DoorMotionMode mode = DoorMotionMode.RotateHinge,
-            float slideSign = 1f,
-            bool requireFuse = false)
-        {
-            doorType = type;
-            doorTitle = title;
-            hingePivot = hinge;
-            openAngle = angle;
-            correctPasscode = code;
-            motionMode = mode;
-            slideDirectionSign = slideSign >= 0f ? 1f : -1f;
-            requiresFusePower = requireFuse;
-        }
-
-        public void SetRequiresFusePower(bool requireFuse)
-        {
-            requiresFusePower = requireFuse;
-        }
-
-        public void ConfigureSprint3PasscodeDoor(string title, string code, float alarmRadius, string cpLabel, bool isDirectorDoor)
-        {
-            doorType = DoorType.Passcode;
-            doorTitle = title;
-            correctPasscode = code;
-            wrongPasscodeAlarmRadius = alarmRadius;
-            unlockCheckpointLabel = cpLabel;
-            triggersStartRoomQuest = !isDirectorDoor;
-            triggersDirectorOfficeQuest = isDirectorDoor;
-            requiresServerLockdownLift = false;
-            autoPopupOnTriggerEnter = false;
-        }
-
         public void ConfigureServerLockdownDoor(string title = "Cửa Phòng Server (Phong Tỏa)")
         {
             doorType = DoorType.Normal;
             doorTitle = title;
             requiresServerLockdownLift = true;
             requiresFusePower = false;
-        }
-
-        public void ConfigureKeycardDoor(
-            string title,
-            Transform hinge,
-            DoorMotionMode mode = DoorMotionMode.SlideSide,
-            float angle = 90f,
-            float slideSign = 1f,
-            string keycardId = "keycard_lab",
-            string keycardDisplay = "Thẻ Từ Ra Vào")
-        {
-            doorType = DoorType.Keycard;
-            doorTitle = title;
-            hingePivot = hinge;
-            motionMode = mode;
-            openAngle = angle;
-            slideDirectionSign = slideSign >= 0f ? 1f : -1f;
-            requiredKeycardId = keycardId;
-            requiredKeycardName = keycardDisplay;
         }
 
         private void Awake()
@@ -818,6 +747,13 @@ namespace EvoDNA.Interaction
             InventoryManager inv = cachedPlayer != null ? cachedPlayer.GetComponent<InventoryManager>() : null;
             if (inv != null && (inv.HasItem(requiredKeycardId) || inv.HasItem(requiredKeycardName)))
             {
+                if (consumeKeycardOnUse)
+                {
+                    if (!inv.ConsumeItemCount(requiredKeycardId, 1))
+                    {
+                        inv.ConsumeItemByKey(requiredKeycardName, 1);
+                    }
+                }
                 isUnlocked = true;
                 isBlockedStopped = false;
                 isOpen = true;
@@ -845,7 +781,7 @@ namespace EvoDNA.Interaction
         {
             inv = cachedPlayer != null ? cachedPlayer.GetComponent<InventoryManager>() : null;
             if (inv == null) inv = FindFirstObjectByType<InventoryManager>();
-            return inv != null && (inv.HasCategory(ItemCategory.Fuse) || inv.HasItem("item_fuse"));
+            return inv != null && (inv.HasItem("item_fuse") || inv.HasCategoryExcluding(ItemCategory.Fuse, "item_generator_fuse"));
         }
 
         private void TryOpenFuseCircuitPuzzle()
@@ -866,7 +802,10 @@ namespace EvoDNA.Interaction
                 {
                     if (inv != null)
                     {
-                        inv.ConsumeItemCount("item_fuse", 1);
+                        if (!inv.ConsumeItemCount("item_fuse", 1))
+                        {
+                            inv.ConsumeFirstOfCategoryExcluding(ItemCategory.Fuse, "item_generator_fuse");
+                        }
                     }
 
                     SetElectricPowerUnlocked(true);
@@ -1159,103 +1098,6 @@ namespace EvoDNA.Interaction
             return false;
         }
 
-        public static bool IsElevatorOrSlidingDoor(GameObject go)
-        {
-            return IsNonRoomDoor(go);
-        }
-
-        public static bool IsSlidingRoomDoor(GameObject go)
-        {
-            if (go == null || IsNonRoomDoor(go)) return false;
-
-            string nLower = go.name.ToLowerInvariant();
-            string parentLower = go.transform.parent != null ? go.transform.parent.name.ToLowerInvariant() : string.Empty;
-
-            if (nLower.StartsWith("door_slide") ||
-                nLower.StartsWith("electric_door") ||
-                nLower.Contains("labdoor00") ||
-                nLower.Contains("doord_door") ||
-                nLower.StartsWith("doord_left") ||
-                nLower.StartsWith("doord_right") ||
-                nLower.StartsWith("door_left") ||
-                nLower.StartsWith("door_right") ||
-                nLower.StartsWith("door_l") ||
-                nLower.StartsWith("door_r") ||
-                parentLower.StartsWith("door_room") ||
-                parentLower.Contains("sliding"))
-            {
-                return true;
-            }
-
-            Renderer rend = go.GetComponent<Renderer>();
-            if (rend != null && rend.sharedMaterials != null)
-            {
-                for (int i = 0; i < rend.sharedMaterials.Length; i++)
-                {
-                    Material m = rend.sharedMaterials[i];
-                    if (m == null) continue;
-                    string ml = m.name.ToLowerInvariant();
-                    if (ml.StartsWith("labdoor00") ||
-                        ml.StartsWith("electric_door") ||
-                        ml.StartsWith("doord_door"))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        public static bool IsHingedRoomDoor(GameObject go, out bool isPasscodeDoor)
-        {
-            isPasscodeDoor = false;
-            if (go == null || IsNonRoomDoor(go) || IsSlidingRoomDoor(go)) return false;
-
-            string n = go.name;
-            string nLower = n.ToLowerInvariant();
-
-            if (n == "Plane_handleBase_0" || nLower.StartsWith("door_passcode"))
-            {
-                isPasscodeDoor = true;
-                return true;
-            }
-
-            Renderer rend = go.GetComponent<Renderer>();
-            if (rend != null && rend.sharedMaterials != null)
-            {
-                for (int i = 0; i < rend.sharedMaterials.Length; i++)
-                {
-                    Material m = rend.sharedMaterials[i];
-                    if (m == null) continue;
-                    string ml = m.name.ToLowerInvariant();
-                    if (ml.StartsWith("keypad"))
-                    {
-                        isPasscodeDoor = true;
-                        return true;
-                    }
-                }
-
-                for (int i = 0; i < rend.sharedMaterials.Length; i++)
-                {
-                    Material m = rend.sharedMaterials[i];
-                    if (m == null) continue;
-                    string ml = m.name.ToLowerInvariant();
-                    if (ml == "door" ||
-                        ml.StartsWith("door.001") ||
-                        ml.StartsWith("door.002") ||
-                        ml.StartsWith("door0m1") ||
-                        ml.StartsWith("t_meeting_room_door") ||
-                        ml.StartsWith("toiletdoor"))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return n.StartsWith("SM_Door.001_M_TrashDoorDesk") || nLower.StartsWith("door_normal");
-        }
-
         // =====================================================================
         // POPUP MẬT MÃ ĐIỆN TỬ
         // =====================================================================
@@ -1274,13 +1116,15 @@ namespace EvoDNA.Interaction
             {
                 QuestManager.Instance.OnDiscoveredStartRoomPasscodeLock();
             }
+            int codeLen = Mathf.Clamp((correctPasscode ?? "97805").Trim().Length, 4, 6);
             GameHUDManager.Instance.SetInteractPrompt(string.Empty);
             GameHUDManager.Instance.OpenPasscodePopup(
                 doorTitle,
                 AppendDigit,
                 ClearDigits,
                 VerifyPasscode,
-                ClosePasscodePopup
+                ClosePasscodePopup,
+                codeLen
             );
 
             if (cachedPlayer != null)
@@ -1323,8 +1167,9 @@ namespace EvoDNA.Interaction
 
             if (kb.backspaceKey.wasPressedThisFrame && enteredInput.Length > 0)
             {
+                int maxLen = Mathf.Clamp((correctPasscode ?? "97805").Trim().Length, 4, 6);
                 enteredInput = enteredInput.Substring(0, enteredInput.Length - 1);
-                GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, "NHẬP MẬT MÃ ĐỂ MỞ CỬA", new Color(0.8f, 0.95f, 1f, 1f));
+                GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, $"NHẬP MẬT MÃ {maxLen} CHỮ SỐ", new Color(0.8f, 0.95f, 1f, 1f));
                 return;
             }
 
@@ -1360,19 +1205,21 @@ namespace EvoDNA.Interaction
 
         private void AppendDigit(char digit)
         {
-            if (enteredInput.Length < 8)
+            int maxLen = Mathf.Clamp((correctPasscode ?? "97805").Trim().Length, 4, 6);
+            if (enteredInput.Length < maxLen)
             {
                 enteredInput += digit;
                 AudioManager.Instance.PlayKeypadBeep();
-                GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, "NHẬP MẬT MÃ ĐỂ MỞ CỬA", new Color(0.8f, 0.95f, 1f, 1f));
+                GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, $"NHẬP MẬT MÃ {maxLen} CHỮ SỐ", new Color(0.8f, 0.95f, 1f, 1f));
             }
         }
 
         private void ClearDigits()
         {
+            int maxLen = Mathf.Clamp((correctPasscode ?? "97805").Trim().Length, 4, 6);
             enteredInput = string.Empty;
             AudioManager.Instance.PlayKeypadBeep();
-            GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, "NHẬP MẬT MÃ ĐỂ MỞ CỬA", new Color(0.8f, 0.95f, 1f, 1f));
+            GameHUDManager.Instance.UpdatePasscodeDisplay(enteredInput, $"NHẬP MẬT MÃ {maxLen} CHỮ SỐ", new Color(0.8f, 0.95f, 1f, 1f));
         }
 
         private void VerifyPasscode()

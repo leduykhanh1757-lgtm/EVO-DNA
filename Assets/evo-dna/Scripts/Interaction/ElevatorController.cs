@@ -1,5 +1,7 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.AI;
 using EvoDNA.Audio;
 using EvoDNA.Player;
 using EvoDNA.UI;
@@ -9,6 +11,13 @@ namespace EvoDNA.Interaction
     public class ElevatorController : MonoBehaviour, IInteractable
     {
         private static readonly WaitForSeconds WaitSensorPoll = new WaitForSeconds(0.25f);
+        private static readonly List<ElevatorController> ActiveElevators = new List<ElevatorController>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry()
+        {
+            ActiveElevators.Clear();
+        }
 
         [Header("Power Settings")]
         [SerializeField] private GeneratorController generator;
@@ -46,6 +55,12 @@ namespace EvoDNA.Interaction
         private CharacterController cachedPlayerController;
         private float lastSensorNotifyTime = -10f;
 
+        // Vùng cabin kín & NavMeshObstacle chặn quái không áp sát / thò đầu xuyên cửa thang máy
+        private Transform registeredCabinPoint;
+        private Vector3 cabinInwardDir;
+        private bool hasCabinInwardDir;
+        private GameObject elevatorNavObstacleObj;
+
         private bool isOpen;
         private bool isMoving;
         private bool isOpening;
@@ -53,13 +68,140 @@ namespace EvoDNA.Interaction
 
         public bool IsOpen => isOpen;
         public bool IsMoving => isMoving;
+        public bool IsOpening => isOpening;
         public bool IsClosing => isMoving && !isOpening && !isTravelForcedClose;
+        public bool IsSealedClosed => !isOpen && !(isMoving && isOpening);
 
         public bool HasPower =>
             generator != null && generator.PowerRestored;
 
+        private void OnEnable()
+        {
+            if (!ActiveElevators.Contains(this))
+            {
+                ActiveElevators.Add(this);
+            }
+        }
+
+        private void OnDisable()
+        {
+            ActiveElevators.Remove(this);
+        }
+
+        /// <summary>
+        /// ElevatorManager đăng ký ArrivalPoint của tầng này để xác định chính xác hướng bên trong cabin.
+        /// </summary>
+        public void RegisterCabinPoint(Transform cabinArrivalPoint)
+        {
+            registeredCabinPoint = cabinArrivalPoint;
+            UpdateCabinInwardDirection();
+        }
+
+        private void UpdateCabinInwardDirection()
+        {
+            if (!hasDoorwayBounds || registeredCabinPoint == null) return;
+
+            Vector3 toCabin = registeredCabinPoint.position - doorwayCenter;
+            toCabin.y = 0f;
+            float dot = Vector3.Dot(toCabin, doorNormal);
+            cabinInwardDir = dot >= 0f ? doorNormal : -doorNormal;
+            hasCabinInwardDir = true;
+        }
+
+        /// <summary>
+        /// Trả về true nếu người chơi đang ở trong thang máy đã đóng cửa hoặc đang di chuyển giữa các tầng.
+        /// </summary>
+        public static bool IsPlayerSafeInsideElevator(Vector3 playerPos)
+        {
+            if (ElevatorManager.IsAnyElevatorTravelling) return true;
+
+            for (int i = 0; i < ActiveElevators.Count; i++)
+            {
+                ElevatorController elev = ActiveElevators[i];
+                if (elev == null || !elev.hasDoorwayBounds) continue;
+                if (!elev.IsSealedClosed) continue;
+
+                if (elev.IsPointInsideCabin(playerPos))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Trả về true nếu một vị trí trên cùng tầng nằm quá gần khung cửa của bất kỳ thang máy nào.
+        /// </summary>
+        public static bool IsNearAnyElevatorDoor(Vector3 worldPos, float horizontalRadius)
+        {
+            float rSqr = horizontalRadius * horizontalRadius;
+            for (int i = 0; i < ActiveElevators.Count; i++)
+            {
+                ElevatorController elev = ActiveElevators[i];
+                if (elev == null || !elev.hasDoorwayBounds) continue;
+                if (worldPos.y < elev.doorwayMinY - 1.2f || worldPos.y > elev.doorwayMaxY + 1.2f) continue;
+
+                Vector3 diff = worldPos - elev.doorwayCenter;
+                diff.y = 0f;
+                if (diff.sqrMagnitude <= rSqr)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public bool IsPointInsideCabin(Vector3 worldPos)
+        {
+            if (!hasDoorwayBounds) return false;
+            if (worldPos.y < doorwayMinY - 0.7f || worldPos.y > doorwayMaxY + 0.7f) return false;
+
+            Vector3 delta = worldPos - doorwayCenter;
+            float alongWidth = Mathf.Abs(Vector3.Dot(delta, slideAxis));
+            if (alongWidth > doorwayHalfWidth + 2.2f) return false;
+
+            if (hasCabinInwardDir)
+            {
+                float depthIn = Vector3.Dot(delta, cabinInwardDir);
+                return depthIn >= -0.15f && depthIn <= 4.8f;
+            }
+
+            // Dự phòng nếu chưa có ArrivalPoint: kiểm tra khoảng cách sát cabin sau khung cửa
+            float absDepth = Mathf.Abs(Vector3.Dot(delta, doorNormal));
+            return absDepth <= 3.6f;
+        }
+
+        private bool isGeometryInitialized;
+
+        private void Awake()
+        {
+            InitializeDoorGeometryIfNeeded();
+        }
+
         private void Start()
         {
+            InitializeDoorGeometryIfNeeded();
+            if (!isGeometryInitialized) return;
+
+            UpdateCabinInwardDirection();
+            CreateElevatorNavMeshObstacle();
+
+            // Lắng nghe sự kiện khôi phục nguồn điện.
+            if (generator != null)
+            {
+                generator.OnPowerRestored += HandlePowerRestored;
+
+                if (generator.PowerRestored)
+                    HandlePowerRestored();
+            }
+        }
+
+        private void InitializeDoorGeometryIfNeeded()
+        {
+            if (isGeometryInitialized) return;
+
             if (leftDoor == null || rightDoor == null)
             {
                 Debug.LogWarning("[Elevator] Chưa gán cửa.");
@@ -82,16 +224,9 @@ namespace EvoDNA.Interaction
                 rightOpenPosition - direction * slideDistance;
 
             CacheDoorwaySensorGeometry();
+            UpdateCabinInwardDirection();
             isOpen = true;
-
-            // Lắng nghe sự kiện khôi phục nguồn điện.
-            if (generator != null)
-            {
-                generator.OnPowerRestored += HandlePowerRestored;
-
-                if (generator.PowerRestored)
-                    HandlePowerRestored();
-            }
+            isGeometryInitialized = true;
         }
 
         private void CacheDoorwaySensorGeometry()
@@ -269,11 +404,41 @@ namespace EvoDNA.Interaction
             CloseDoors(forceClose: false);
         }
 
+        private void CreateElevatorNavMeshObstacle()
+        {
+            if (!hasDoorwayBounds || elevatorNavObstacleObj != null) return;
+
+            // Khoét vùng NavMesh quanh cửa & cabin thang máy để quái KHÔNG đi vào cabin hay ép mặt xuyên cửa thép.
+            // Lưu ý: NavMeshObstacle chỉ chặn AI (NavMeshAgent), KHÔNG cản CharacterController của người chơi.
+            elevatorNavObstacleObj = new GameObject($"ElevatorNavObstacle_{gameObject.name}");
+            Quaternion rot = Quaternion.LookRotation(doorNormal, Vector3.up);
+            float height = Mathf.Max(2.8f, (doorwayMaxY - doorwayMinY) + 0.4f);
+            Vector3 obsCenter = new Vector3(doorwayCenter.x, doorwayMinY + height * 0.5f, doorwayCenter.z);
+
+            elevatorNavObstacleObj.transform.SetPositionAndRotation(obsCenter, rot);
+            elevatorNavObstacleObj.transform.localScale = Vector3.one;
+
+            NavMeshObstacle obs = elevatorNavObstacleObj.AddComponent<NavMeshObstacle>();
+            obs.shape = NavMeshObstacleShape.Box;
+            obs.center = Vector3.zero;
+            obs.size = new Vector3(
+                Mathf.Max(2.6f, doorwayHalfWidth * 2f + 1.1f),
+                height,
+                1.75f
+            );
+            obs.carving = true;
+            obs.carveOnlyStationary = true;
+            obs.enabled = true;
+        }
+
         // Hủy đăng ký sự kiện khi đối tượng bị hủy.
         private void OnDestroy()
         {
+            ActiveElevators.Remove(this);
             if (generator != null)
                 generator.OnPowerRestored -= HandlePowerRestored;
+            if (elevatorNavObstacleObj != null)
+                Destroy(elevatorNavObstacleObj);
         }
 
         public string GetInteractPrompt()

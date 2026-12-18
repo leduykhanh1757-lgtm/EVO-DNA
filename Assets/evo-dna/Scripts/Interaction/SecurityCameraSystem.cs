@@ -47,18 +47,11 @@ namespace EvoDNA.Interaction
 
         private RenderTexture cctvTexture;
         private int currentCameraIndex;
-        private FirstPersonController cachedPlayer;
         private float statusRefreshTimer;
         private readonly List<MonsterAI> cachedMonsters = new List<MonsterAI>(16);
 
         public int CameraCount => cameras != null ? cameras.Length : 0;
         public int CurrentCameraIndex => currentCameraIndex;
-
-        public void ConfigureCameras(SecurityCameraNode[] nodes)
-        {
-            cameras = nodes;
-            DisableAllSecurityCameras();
-        }
 
         private void Awake()
         {
@@ -149,7 +142,6 @@ namespace EvoDNA.Interaction
                 return;
             }
 
-            cachedPlayer = player != null ? player : FindFirstObjectByType<FirstPersonController>();
             EnsureRenderTexture();
 
             // Cache danh sách quái 1 lần khi mở CCTV (Zero-GC trong Update)

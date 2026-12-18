@@ -95,6 +95,7 @@ namespace EvoDNA.Audio
 
             instance = this;
             EnsureLibraryLoaded();
+            PrewarmAudioLibrary();
             BuildAudioSources();
         }
 
@@ -125,6 +126,100 @@ namespace EvoDNA.Audio
                 library = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioLibrary>("Assets/evo-dna/Resources/EvoDNA_AudioLibrary.asset");
             }
 #endif
+        }
+
+        private void PrewarmAudioLibrary()
+        {
+            if (library == null) return;
+
+            // Tải trước toàn bộ clip quan trọng trên luồng nền (loadInBackground = true) ngay khi khởi tạo
+            // để tuyệt đối không xảy ra hiện tượng khựng/đơ main thread khi quái phát hiện hoặc đổi nhạc đột ngột.
+            WarmClip(library.bgmMainMenu);
+            WarmClip(library.ambLabDarkHum);
+            WarmClip(library.bgmChaseTense);
+            WarmClip(library.bgmSafeRoomCalm);
+            WarmClip(library.bgmBossSubjectZero);
+
+            WarmClipArray(library.footstepsConcrete);
+            WarmClip(library.footstepMetal);
+            WarmClip(library.footstepWater);
+            WarmClip(library.footstepBrokenGlass);
+            WarmClip(library.jumpLand);
+            WarmClip(library.heartbeatLoop);
+            WarmClip(library.panting);
+            WarmClip(library.cough);
+            WarmClip(library.earRing);
+            WarmClipArray(library.playerHurt);
+            WarmClip(library.medkitUse);
+            WarmClip(library.playerDeathSting);
+
+            WarmClip(library.knifeSwing);
+            WarmClip(library.knifeHitFlesh);
+            WarmClip(library.knifeBreak);
+            WarmClip(library.pistolFire);
+            WarmClip(library.pistolDryFire);
+            WarmClip(library.pistolReload);
+
+            WarmClip(library.flashlightClick);
+            WarmClip(library.flashlightDepleted);
+            WarmClip(library.flashlightUvHum);
+
+            WarmClip(library.dnaAbsorbCharge);
+            WarmClip(library.dnaDash);
+            WarmClip(library.dnaCloak);
+
+            WarmClip(library.doorMetalOpen);
+            WarmClip(library.doorMetalClose);
+            WarmClip(library.doorLabSlide);
+            WarmClip(library.doorLockedRattle);
+            WarmClip(library.keypadBeep);
+            WarmClip(library.keypadGranted);
+            WarmClip(library.keypadDenied);
+            WarmClip(library.keypadAlarmLoop);
+            WarmClip(library.fusePlace);
+            WarmClip(library.itemPickup);
+            WarmClip(library.docPageTurn);
+            WarmClip(library.lockerOpenClose);
+            WarmClip(library.propDragLoop);
+            WarmClip(library.propMetalDrop);
+            WarmClip(library.chemicalBreak);
+            WarmClip(library.generatorLoop);
+            WarmClip(library.elevatorMove);
+            WarmClip(library.elevatorBell);
+            WarmClip(library.intercomChime);
+            WarmClip(library.trapElectricArc);
+            WarmClip(library.trapGasHiss);
+
+            WarmClip(library.crawlerIdleLoop);
+            WarmClip(library.crawlerAlert);
+            WarmClip(library.crawlerAttack);
+            WarmClip(library.crawlerDeath);
+            WarmClip(library.infiltratorWhisper);
+            WarmClip(library.bossRoar);
+            WarmClip(library.bossAcidSpit);
+
+            WarmClip(library.uiClick);
+            WarmClip(library.uiHover);
+            WarmClip(library.uiBagOpen);
+            WarmClip(library.uiObjective);
+            WarmClip(library.uiSaveGame);
+        }
+
+        private static void WarmClip(AudioClip clip)
+        {
+            if (clip != null && clip.loadState == AudioDataLoadState.Unloaded)
+            {
+                clip.LoadAudioData();
+            }
+        }
+
+        private static void WarmClipArray(AudioClip[] clips)
+        {
+            if (clips == null) return;
+            for (int i = 0; i < clips.Length; i++)
+            {
+                WarmClip(clips[i]);
+            }
         }
 
         private void BuildAudioSources()
@@ -263,16 +358,34 @@ namespace EvoDNA.Audio
             if (desiredClip != currentTargetBgm)
             {
                 currentTargetBgm = desiredClip;
-                usingChannelA = !usingChannelA;
-                AudioSource incoming = usingChannelA ? bgmSourceA : bgmSourceB;
-                if (incoming != null)
+                AudioSource currentFading = usingChannelA ? bgmSourceB : bgmSourceA;
+
+                // Nếu bản nhạc cần phát vẫn đang fade-out dở ở kênh kia thì đảo kênh kéo âm lượng lên lại ngay
+                // (không Stop/Play lại từ đầu và không tạo khựng âm thanh).
+                if (desiredClip != null && currentFading != null && currentFading.clip == desiredClip && currentFading.isPlaying)
                 {
-                    incoming.Stop();
-                    incoming.clip = desiredClip;
-                    incoming.volume = 0f;
-                    if (desiredClip != null)
+                    usingChannelA = !usingChannelA;
+                }
+                else
+                {
+                    usingChannelA = !usingChannelA;
+                    AudioSource incoming = usingChannelA ? bgmSourceA : bgmSourceB;
+                    if (incoming != null)
                     {
-                        incoming.Play();
+                        incoming.Stop();
+                        incoming.clip = desiredClip;
+                        incoming.volume = 0f;
+                        if (desiredClip != null)
+                        {
+                            if (desiredClip.loadState == AudioDataLoadState.Unloaded)
+                            {
+                                desiredClip.LoadAudioData();
+                            }
+                            if (desiredClip.loadState == AudioDataLoadState.Loaded)
+                            {
+                                incoming.Play();
+                            }
+                        }
                     }
                 }
             }
@@ -287,9 +400,19 @@ namespace EvoDNA.Audio
             {
                 if (activeSrc.clip != null && !activeSrc.isPlaying)
                 {
-                    activeSrc.Play();
+                    if (activeSrc.clip.loadState == AudioDataLoadState.Unloaded)
+                    {
+                        activeSrc.clip.LoadAudioData();
+                    }
+                    if (activeSrc.clip.loadState == AudioDataLoadState.Loaded)
+                    {
+                        activeSrc.Play();
+                    }
                 }
-                activeSrc.volume = Mathf.MoveTowards(activeSrc.volume, currentTargetBgmVolume, dt * fadeRate);
+                if (activeSrc.isPlaying)
+                {
+                    activeSrc.volume = Mathf.MoveTowards(activeSrc.volume, currentTargetBgmVolume, dt * fadeRate);
+                }
             }
 
             if (fadingSrc != null && fadingSrc.isPlaying)
@@ -442,6 +565,11 @@ namespace EvoDNA.Audio
         public void Play2D(AudioClip clip, float volume = 0.8f, float pitchMin = 1f, float pitchMax = 1f)
         {
             if (clip == null || sfx2DSource == null) return;
+            if (clip.loadState == AudioDataLoadState.Unloaded)
+            {
+                clip.LoadAudioData();
+            }
+            if (clip.loadState != AudioDataLoadState.Loaded) return;
             sfx2DSource.pitch = (Mathf.Approximately(pitchMin, pitchMax)) ? pitchMin : Random.Range(pitchMin, pitchMax);
             sfx2DSource.PlayOneShot(clip, Mathf.Clamp01(volume * GameFlowManager.CurrentSfxVolume));
         }
@@ -449,6 +577,11 @@ namespace EvoDNA.Audio
         public void Play3D(AudioClip clip, Vector3 position, float volume = 0.85f, float minDist = 1.5f, float maxDist = 24f, float pitchMin = 0.95f, float pitchMax = 1.05f)
         {
             if (clip == null) return;
+            if (clip.loadState == AudioDataLoadState.Unloaded)
+            {
+                clip.LoadAudioData();
+            }
+            if (clip.loadState != AudioDataLoadState.Loaded) return;
 
             AudioSource chosen = null;
             for (int i = 0; i < Pool3DSize; i++)

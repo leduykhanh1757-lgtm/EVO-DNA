@@ -13,14 +13,6 @@ namespace EvoDNA.Interaction
         [SerializeField] private ItemCategory category = ItemCategory.SampleVial;
         [SerializeField] private int amount = 1;
 
-        public void ConfigureItem(string id, string nameDisplay, ItemCategory itemCategory, int qty = 1)
-        {
-            itemId = id;
-            displayName = nameDisplay;
-            category = itemCategory;
-            amount = Mathf.Max(1, qty);
-        }
-
         public string GetInteractPrompt()
         {
             return $"[E] Nhặt {displayName}";
@@ -68,6 +60,12 @@ namespace EvoDNA.Interaction
                         "Đã nhặt đèn pin! Hãy tìm viên pin để sử dụng.",
                         4.0f);
                 }
+            }
+            else if (category == ItemCategory.USB)
+            {
+                GameHUDManager.Instance.ShowNotification(
+                    $"Đã nhặt {displayName}! Bấm phím số [1-9] để đọc & trích xuất vào mục Tài liệu [Tab].",
+                    3.2f);
             }
             else if (category != ItemCategory.Handgun && category != ItemCategory.Ammo)
             {

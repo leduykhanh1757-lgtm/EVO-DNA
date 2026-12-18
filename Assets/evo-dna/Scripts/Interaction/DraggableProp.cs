@@ -131,19 +131,6 @@ namespace EvoDNA.Interaction
             }
         }
 
-        public void SetPropName(string newName)
-        {
-            propName = newName;
-        }
-
-        public void ConfigureProp(string newName, bool storable = true, ItemCategory category = ItemCategory.Tool, string customItemId = "")
-        {
-            propName = newName;
-            canStoreInInventory = storable;
-            itemCategory = category;
-            itemId = customItemId;
-        }
-
         public Vector3 GetWorldCenter()
         {
             return transform.position - centerToPivotOffset;

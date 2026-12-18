@@ -64,8 +64,8 @@ namespace EvoDNA.Interaction
             if (requireRepairItemsForInteract && interactor != null)
             {
                 InventoryManager inv = interactor.GetComponent<InventoryManager>();
-                bool hasFuse = inv != null && (inv.HasCategory(ItemCategory.Fuse) || inv.HasItem("item_fuse"));
-                bool hasWire = !requireWire || (inv != null && (inv.HasCategory(ItemCategory.Wire) || inv.HasItem("item_wire")));
+                bool hasFuse = inv != null && (inv.HasItem("item_fuse") || inv.HasCategoryExcluding(ItemCategory.Fuse, "item_generator_fuse"));
+                bool hasWire = !requireWire || (inv != null && (inv.HasItem("item_wire") || inv.HasCategory(ItemCategory.Wire)));
 
                 if (!hasFuse || !hasWire)
                 {
@@ -77,9 +77,15 @@ namespace EvoDNA.Interaction
                     return;
                 }
 
-                // Tiêu hao vật phẩm sửa chữa khi lắp vào hộp cầu chì
-                inv.ConsumeItemCount("item_fuse", 1);
-                if (requireWire) inv.ConsumeItemCount("item_wire", 1);
+                // Tiêu hao vật phẩm sửa chữa khi lắp vào hộp cầu chì (kể cả khi itemId không đặt cứng là item_fuse)
+                if (!inv.ConsumeItemCount("item_fuse", 1))
+                {
+                    inv.ConsumeFirstOfCategoryExcluding(ItemCategory.Fuse, "item_generator_fuse");
+                }
+                if (requireWire && !inv.ConsumeItemCount("item_wire", 1))
+                {
+                    inv.ConsumeFirstOfCategory(ItemCategory.Wire);
+                }
             }
 
             ActivatePowerAndUnlockElectricDoors("Đã lắp Cầu Chì vào Hộp Cầu Chì Tầng 1!");

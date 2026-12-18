@@ -29,8 +29,32 @@ namespace EvoDNA.Interaction
         [SerializeField] private float travelDuration = 8f;
 
         private bool isTravelling;
+        private static int activeTravelCount;
 
         public bool IsTravelling => isTravelling;
+        public static bool IsAnyElevatorTravelling => activeTravelCount > 0;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticTravelState()
+        {
+            activeTravelCount = 0;
+        }
+
+        private void Awake()
+        {
+            if (elevatorB1 != null && arrivalB1 != null) elevatorB1.RegisterCabinPoint(arrivalB1);
+            if (elevatorF1 != null && arrivalF1 != null) elevatorF1.RegisterCabinPoint(arrivalF1);
+            if (elevatorF2 != null && arrivalF2 != null) elevatorF2.RegisterCabinPoint(arrivalF2);
+        }
+
+        private void OnDestroy()
+        {
+            if (isTravelling)
+            {
+                activeTravelCount = Mathf.Max(0, activeTravelCount - 1);
+                isTravelling = false;
+            }
+        }
 
         // Lấy bộ điều khiển cửa của từng tầng.
         public ElevatorController GetElevator(Floor floor)
@@ -78,6 +102,7 @@ namespace EvoDNA.Interaction
         private IEnumerator TravelRoutine(ElevatorController source, ElevatorController target, Transform sourceArrivalPoint, Transform arrivalPoint, FirstPersonController player, Floor targetFloor)
         {
             isTravelling = true;
+            activeTravelCount++;
             player.SetElevatorLock(true);
 
             // Nếu người chơi đang đứng sát khung cửa khi bấm chọn tầng -> kéo gọn vào trong cabin trước khi đóng cửa
@@ -115,6 +140,7 @@ namespace EvoDNA.Interaction
 
             player.SetElevatorLock(false);
             isTravelling = false;
+            activeTravelCount = Mathf.Max(0, activeTravelCount - 1);
 
             if (GameHUDManager.HasInstance)
             {
