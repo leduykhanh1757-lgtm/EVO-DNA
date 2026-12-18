@@ -282,7 +282,6 @@ namespace EvoDNA.Systems
                     }
                 }
 
-                Debug.Log($"[SaveManager] Đã lưu JSON khe {clamped} ({checkpointLabel}) tại {GetSlotFilePath(clamped)}");
                 return true;
             }
             catch (Exception ex)
@@ -328,7 +327,6 @@ namespace EvoDNA.Systems
                     GameHUDManager.Instance.ShowNotification($"Đã tải Khe {clamped}: {data.checkpointLabel}", 3.0f);
                 }
 
-                Debug.Log($"[SaveManager] Đã tải thành công khe {clamped}: {data.checkpointLabel}");
                 return true;
             }
             catch (Exception ex)

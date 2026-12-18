@@ -30,9 +30,14 @@ namespace EvoDNA.Player
         [SerializeField] private float staminaRegenPerSecond = 18f;
         [SerializeField] private float staminaExhaustThreshold = 15f;
 
+        private const float MinimumStandingHeight = 2.15f;
+        private const float MinimumCrouchingHeight = 1.15f;
+
         [Header("Character Proportions (GDD Table 6.2)")]
-        [SerializeField] private float standingHeight = 1.8f;
-        [SerializeField] private float crouchingHeight = 1.0f;
+        [SerializeField] private float standingHeight = 2.15f;
+        [SerializeField] private float crouchingHeight = 1.15f;
+        [SerializeField] private float standingEyeRatio = 0.93f;
+        [SerializeField] private float crouchingEyeRatio = 0.85f;
         [SerializeField] private float characterRadius = 0.32f;
         [SerializeField] private float crouchTransitionSpeed = 10f;
 
@@ -103,6 +108,12 @@ namespace EvoDNA.Player
             transform.localScale = Vector3.one * playerWorldScale;
             currentStamina = maxStamina;
 
+            // Đảm bảo chiều cao nhân vật & tầm mắt đủ cao ngay cả khi Scene cũ đang serialize giá trị thấp
+            if (standingHeight < MinimumStandingHeight) standingHeight = MinimumStandingHeight;
+            if (crouchingHeight < MinimumCrouchingHeight) crouchingHeight = MinimumCrouchingHeight;
+            standingEyeRatio = Mathf.Clamp(standingEyeRatio, 0.80f, 0.96f);
+            crouchingEyeRatio = Mathf.Clamp(crouchingEyeRatio, 0.75f, 0.92f);
+
             controller = GetComponent<CharacterController>();
             playerHealth = GetComponent<PlayerHealth>();
 
@@ -119,7 +130,7 @@ namespace EvoDNA.Player
                 cameraRoot = Camera.main.transform;
             }
 
-            baseCamEyeY = standingHeight * 0.91f;
+            baseCamEyeY = standingHeight * standingEyeRatio;
             if (cameraRoot != null)
             {
                 cameraRoot.localPosition = new Vector3(0f, baseCamEyeY, 0f);
@@ -273,11 +284,12 @@ namespace EvoDNA.Player
             }
             AudioManager.Instance.SetPlayerExhausted(isStaminaExhausted);
 
-            // Chiều cao CharacterController (Đứng 1.8m / Cúi 1.0m)
+            // Chiều cao CharacterController & tầm mắt đồng bộ theo standingHeight / crouchingHeight
             float targetHeight = IsCrouching ? crouchingHeight : standingHeight;
             controller.height = Mathf.Lerp(controller.height, targetHeight, Time.deltaTime * crouchTransitionSpeed);
             controller.center = new Vector3(0f, controller.height * 0.5f, 0f);
-            baseCamEyeY = Mathf.Lerp(baseCamEyeY, IsCrouching ? 0.9f : 1.65f, Time.deltaTime * crouchTransitionSpeed);
+            float targetEyeY = IsCrouching ? (crouchingHeight * crouchingEyeRatio) : (standingHeight * standingEyeRatio);
+            baseCamEyeY = Mathf.Lerp(baseCamEyeY, targetEyeY, Time.deltaTime * crouchTransitionSpeed);
 
             if (Time.time > dashBoostEndTime)
             {
@@ -504,7 +516,7 @@ namespace EvoDNA.Player
         }
 
         // Dịch chuyển người chơi đến cabin của tầng đích.
-        public void TeleportToElevator(Transform arrivalPoint)
+        public void TeleportToElevator(Transform arrivalPoint, bool preserveLookRotation = false)
         {
             if (arrivalPoint == null || controller == null) return;
 
@@ -515,7 +527,8 @@ namespace EvoDNA.Player
             float heightOffset = Mathf.Max(0f, controller.height * 0.5f - controller.center.y) * transform.lossyScale.y;
             Vector3 targetPosition = arrivalPoint.position + Vector3.up * (heightOffset + 0.05f);
 
-            transform.SetPositionAndRotation(targetPosition, arrivalPoint.rotation);
+            Quaternion targetRotation = preserveLookRotation ? transform.rotation : arrivalPoint.rotation;
+            transform.SetPositionAndRotation(targetPosition, targetRotation);
 
             velocity = Vector3.zero;
             wasGroundedLastFrame = true;

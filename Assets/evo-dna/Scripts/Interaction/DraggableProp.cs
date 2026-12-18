@@ -474,9 +474,7 @@ namespace EvoDNA.Interaction
                         if (GetComponent<ChemicalBreak>() != null && !monster.IsDead)
                         {
                             monster.ApplyStun(2f);
-                            Debug.Log("[Chemical] Quái vật bị choáng trong 2 giây!");
                         }
-                        Debug.Log($"[Throw] Ném {propName} trúng quái vật! Gây {throwDamage} sát thương.");
                         LandAfterThrow(currentCenter, scale);
                         return;
                     }
@@ -515,9 +513,7 @@ namespace EvoDNA.Interaction
                     if (GetComponent<ChemicalBreak>() != null && !monster.IsDead)
                     {
                         monster.ApplyStun(2f);
-                        Debug.Log("[Chemical] Quái vật bị choáng trong 2 giây!");
                     }
-                    Debug.Log($"[Throw] Ném {propName} trúng quái vật! Gây {throwDamage} sát thương.");
                     LandAfterThrow(currentCenter, scale);
                     return;
                 }

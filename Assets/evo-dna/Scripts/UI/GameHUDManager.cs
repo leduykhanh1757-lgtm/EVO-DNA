@@ -221,12 +221,44 @@ namespace EvoDNA.UI
         private InventoryTabVisualState documentsTabVisual;
 
         // Popups: Document Viewer, Confirm Dialog, Help Guide, Circuit Puzzle, Passcode
+        private static readonly Dictionary<string, Sprite> documentSpriteCache = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+
         private GameObject documentViewerRoot;
         private TMP_Text docViewerTitleText;
-        private Text docViewerBodyText; // Optional fallback for text-only documents; not created by this UI.
+        private GameObject docViewerFallbackCard;
+        private Text docViewerBodyText;
         private Image docViewerImage;
         private TMP_Text docViewerHintText;
         private bool documentViewerReturnToInventory;
+
+        public static void RegisterDocumentSprite(string docId, Sprite sprite)
+        {
+            if (string.IsNullOrEmpty(docId) || sprite == null) return;
+            documentSpriteCache[docId] = sprite;
+        }
+
+        public static Sprite ResolveDocumentSprite(string docId)
+        {
+            if (string.IsNullOrEmpty(docId)) return null;
+            if (documentSpriteCache.TryGetValue(docId, out Sprite cached) && cached != null)
+                return cached;
+
+            Sprite loaded = Resources.Load<Sprite>("Documents/" + docId);
+            if (loaded == null)
+            {
+                Texture2D tex = Resources.Load<Texture2D>("Documents/" + docId);
+                if (tex != null)
+                {
+                    loaded = Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
+                }
+            }
+
+            if (loaded != null)
+            {
+                documentSpriteCache[docId] = loaded;
+            }
+            return loaded;
+        }
 
         private GameObject confirmDialogRoot;
         private Text confirmTitleText;
@@ -514,16 +546,10 @@ namespace EvoDNA.UI
             if (alert == lastAlertLevel) return;
             lastAlertLevel = alert;
 
-            if (alert == 0)
+            // Bỏ thông báo "QUÁI ĐANG NGHI NGỜ" (alert == 1) để giữ yếu tố bất ngờ kinh dị; chỉ hiện khi thực sự bị phát hiện truy đuổi.
+            if (alert <= 1)
             {
                 detectionEyePanel.SetActive(false);
-            }
-            else if (alert == 1)
-            {
-                detectionEyePanel.SetActive(true);
-                detectionEyeText.text = "( O )  QUÁI ĐANG NGHI NGỜ";
-                detectionEyeText.color = new Color(0.95f, 0.96f, 0.98f, 0.92f);
-                detectionEyeBg.color = new Color(0.08f, 0.10f, 0.14f, 0.72f);
             }
             else
             {
@@ -704,8 +730,6 @@ namespace EvoDNA.UI
                         AudioManager.Instance.PlayUiClick();
                         GameFlowManager.Instance.CloseSettings();
                     });
-
-                    Debug.Log($"[GameHUDManager] Bound Settings back button: {buttonName}", button);
                 }
             }
         }
@@ -783,7 +807,6 @@ namespace EvoDNA.UI
                         AudioManager.Instance.PlayUiClick();
                         GameFlowManager.Instance.StartNewGame();
                     });
-                    Debug.Log($"[GameHUDManager] Đã liên kết nút Bắt đầu game: {buttonName}", button);
                 }
 
                 if (isSettingsButton)
@@ -806,8 +829,6 @@ namespace EvoDNA.UI
                         AudioManager.Instance.PlayUiClick();
                         OpenExitConfirmPopup();
                     });
-
-                    Debug.Log("[GameHUDManager] Đã liên kết nút Thoát Main Menu với Popup.");
                 }
             }
         }
@@ -1080,9 +1101,13 @@ namespace EvoDNA.UI
                 docViewerImage.preserveAspect = true;
                 docViewerImage.gameObject.SetActive(hasImage);
             }
+            if (docViewerFallbackCard != null)
+            {
+                docViewerFallbackCard.SetActive(!hasImage);
+            }
             if (docViewerBodyText != null)
             {
-                // Tài liệu có ảnh: chỉ hiển thị ảnh, không hiển thị lại nội dung chữ.
+                // Tài liệu có ảnh: chỉ hiển thị ảnh; nếu chưa có ảnh thì hiện thẻ giấy chữ dự phòng.
                 docViewerBodyText.text = hasImage ? string.Empty : (bodyContent ?? string.Empty);
                 docViewerBodyText.gameObject.SetActive(!hasImage);
             }
@@ -1703,7 +1728,8 @@ namespace EvoDNA.UI
             if (!showingDocumentsTab || boundInventory == null) return;
             if (selectedDocumentDetailIndex < 0 || selectedDocumentDetailIndex >= boundInventory.Documents.Count) return;
             CollectedDocument doc = boundInventory.Documents[selectedDocumentDetailIndex];
-            OpenDocumentViewer(doc.title, doc.content, doc.previewImage, true);
+            Sprite preview = doc.previewImage != null ? doc.previewImage : ResolveDocumentSprite(doc.documentId);
+            OpenDocumentViewer(doc.title, doc.content, preview, true);
         }
 
         // =====================================================================
@@ -1792,6 +1818,7 @@ namespace EvoDNA.UI
         {
             if (weaponPanel == null) return;
 
+            statusText = statusText ?? string.Empty;
             // Xuống dòng trước phần hướng dẫn thao tác
             statusText = statusText.Replace(" ([Chuột", "\n([Chuột");
 
@@ -2157,8 +2184,6 @@ namespace EvoDNA.UI
             sceneCrosshairImage.enabled = true;
             if (!crosshairTransform.gameObject.activeSelf)
                 crosshairTransform.gameObject.SetActive(true);
-
-            Debug.Log("[GameHUDManager] SUCCESS: Đã bind Crosshair PNG từ GameplayHUD_Canvas.", crosshairTransform);
         }
 
         private void BuildHealthAndStaminaHUD()
@@ -2237,8 +2262,6 @@ namespace EvoDNA.UI
             staminaFillBar.rectTransform.anchorMax = Vector2.one;
             staminaFillBar.rectTransform.offsetMin = Vector2.zero;
             staminaFillBar.rectTransform.offsetMax = Vector2.zero;
-
-            Debug.Log("[GameHUDManager] SUCCESS: Đã bind HP/Stamina từ GameplayHUD_Canvas trong Scene.", hudRoot);
         }
 
         private void BuildBottomHotbarHUD()
@@ -2249,7 +2272,6 @@ namespace EvoDNA.UI
             if (TryBindSceneHotbar())
             {
                 usingSceneHotbar = true;
-                Debug.Log("[GameHUDManager] SUCCESS: Đã bind đủ 9 slot Hotbar trong Scene.", this);
                 return;
             }
 
@@ -2265,7 +2287,6 @@ namespace EvoDNA.UI
         {
             // Tìm cả object active/inactive trong Scene, không đụng tới HotbarRoot mới.
             Transform[] allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
-            int hiddenCount = 0;
             for (int i = 0; i < allTransforms.Length; i++)
             {
                 Transform candidate = allTransforms[i];
@@ -2275,12 +2296,8 @@ namespace EvoDNA.UI
                 if (candidate.name.Equals("BottomHotbar9", StringComparison.OrdinalIgnoreCase))
                 {
                     candidate.gameObject.SetActive(false);
-                    hiddenCount++;
                 }
             }
-
-            if (hiddenCount > 0)
-                Debug.Log($"[GameHUDManager] Đã ẩn {hiddenCount} BottomHotbar9 cũ.", this);
         }
 
         private Transform FindSceneTransformByName(string targetName)
@@ -2619,8 +2636,6 @@ namespace EvoDNA.UI
 
             // Trạng thái hiển thị được điều khiển bởi SetWeaponHUD() như logic cũ.
             weaponPanel.SetActive(false);
-
-            Debug.Log("[GameHUDManager] SUCCESS: Đã bind WeaponHUD từ Scene.", weaponPanel);
         }
 
         private void BuildAbilityAndWeaponHUD()
@@ -2711,7 +2726,6 @@ namespace EvoDNA.UI
 
             lastBatteryBarCount = -1;
             lastReserveBatteryCount = -1;
-            Debug.Log("[GameHUDManager] SUCCESS: Đã bind Battery HUD từ Scene.", root);
         }
 
         private void BuildTopRightActionBar()
@@ -2871,7 +2885,6 @@ namespace EvoDNA.UI
                 bagButton.onClick.RemoveListener(ToggleInventoryPopup);
                 bagButton.onClick.AddListener(ToggleInventoryPopup);
             }
-            Debug.Log($"[GameHUDManager] Đã bind InventoryPanel Scene: {sceneInventorySlots.Count}/9 slots.", this);
         }
 
         private void BindSceneSlotButtonsForItems()
@@ -2917,7 +2930,9 @@ namespace EvoDNA.UI
                 if (i < sceneInventorySlotIcons.Count && sceneInventorySlotIcons[i] != null)
                 {
                     Image icon = sceneInventorySlotIcons[i];
-                    Sprite sprite = hasDoc ? docs[i].previewImage : null;
+                    Sprite sprite = hasDoc
+                        ? (docs[i].previewImage != null ? docs[i].previewImage : ResolveDocumentSprite(docs[i].documentId))
+                        : null;
                     icon.sprite = sprite;
                     icon.preserveAspect = true;
                     icon.gameObject.SetActive(hasDoc && sprite != null);
@@ -2947,9 +2962,10 @@ namespace EvoDNA.UI
             SetComponentText(sceneItemDescriptionText, fullContent);
             if (sceneItemPreviewImage != null)
             {
-                sceneItemPreviewImage.sprite = doc.previewImage;
+                Sprite resolvedPreview = doc.previewImage != null ? doc.previewImage : ResolveDocumentSprite(doc.documentId);
+                sceneItemPreviewImage.sprite = resolvedPreview;
                 sceneItemPreviewImage.preserveAspect = true;
-                sceneItemPreviewImage.gameObject.SetActive(doc.previewImage != null);
+                sceneItemPreviewImage.gameObject.SetActive(resolvedPreview != null);
             }
         }
 
@@ -3068,8 +3084,55 @@ namespace EvoDNA.UI
                 docViewerImage.raycastTarget = false;
             }
 
+            // Tạo sẵn thẻ giấy chữ dự phòng để không bao giờ bị màn hình đen trống nếu có tài liệu chưa gắn ảnh
+            EnsureDocumentFallbackTextCard(panel);
+
             // Panel được thiết kế trong Scene nên chỉ bind và đảm bảo trạng thái ban đầu là đóng.
             documentViewerRoot.SetActive(false);
+        }
+
+        private void EnsureDocumentFallbackTextCard(Transform panel)
+        {
+            if (panel == null || docViewerFallbackCard != null) return;
+
+            GameObject cardObj = new GameObject("DocumentFallbackPaper", typeof(RectTransform), typeof(Image));
+            cardObj.transform.SetParent(panel, false);
+            RectTransform cardRt = cardObj.GetComponent<RectTransform>();
+            if (docViewerImage != null)
+            {
+                RectTransform imgRt = docViewerImage.rectTransform;
+                cardRt.anchorMin = imgRt.anchorMin;
+                cardRt.anchorMax = imgRt.anchorMax;
+                cardRt.pivot = imgRt.pivot;
+                cardRt.anchoredPosition = imgRt.anchoredPosition;
+                cardRt.sizeDelta = imgRt.sizeDelta;
+            }
+            else
+            {
+                cardRt.anchorMin = new Vector2(0.5f, 0.5f);
+                cardRt.anchorMax = new Vector2(0.5f, 0.5f);
+                cardRt.pivot = new Vector2(0.5f, 0.5f);
+                cardRt.anchoredPosition = Vector2.zero;
+                cardRt.sizeDelta = new Vector2(680f, 640f);
+            }
+
+            Image cardBg = cardObj.GetComponent<Image>();
+            cardBg.color = new Color(0.87f, 0.82f, 0.71f, 0.98f);
+            cardBg.raycastTarget = false;
+
+            Text bodyText = CreateText("DocumentFallbackBody", cardObj.transform, string.Empty, 22, new Color(0.13f, 0.11f, 0.09f, 1f), TextAnchor.UpperLeft);
+            bodyText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            bodyText.verticalOverflow = VerticalWrapMode.Overflow;
+            bodyText.lineSpacing = 1.22f;
+            RectTransform bodyRt = bodyText.GetComponent<RectTransform>();
+            bodyRt.anchorMin = Vector2.zero;
+            bodyRt.anchorMax = Vector2.one;
+            bodyRt.offsetMin = new Vector2(44f, 40f);
+            bodyRt.offsetMax = new Vector2(-44f, -40f);
+
+            docViewerFallbackCard = cardObj;
+            docViewerBodyText = bodyText;
+            docViewerFallbackCard.SetActive(false);
         }
 
         private void BuildConfirmDialogPopup()
@@ -3571,13 +3634,11 @@ namespace EvoDNA.UI
                 {
                     button.onClick.RemoveListener(OpenResetSettingsConfirmPopup);
                     button.onClick.AddListener(OpenResetSettingsConfirmPopup);
-                    Debug.Log("[GameHUDManager] Bound Reset Defaults button.", button);
                 }
                 else if (string.Equals(objectName, "Button_Apply", StringComparison.OrdinalIgnoreCase))
                 {
                     button.onClick.RemoveListener(ApplySceneSettingsAndClose);
                     button.onClick.AddListener(ApplySceneSettingsAndClose);
-                    Debug.Log("[GameHUDManager] Bound Apply button.", button);
                 }
             }
         }
@@ -3637,8 +3698,6 @@ namespace EvoDNA.UI
 
             flow.ResetSettingsToDefault();
             RefreshSceneSettingsControllers();
-
-            Debug.Log("[GameHUDManager] Đã xác nhận khôi phục toàn bộ cài đặt mặc định.", this);
         }
 
         private void ApplySceneSettingsAndClose()
@@ -4321,8 +4380,6 @@ namespace EvoDNA.UI
             {
                 Debug.LogError("[GameHUDManager] Không tìm thấy Button component trên MainMenuButton.", this);
             }
-
-            Debug.Log("[GameHUDManager] Đã bind GameOverCanvas trong Scene.", this);
         }
 
         private void HandleGameOverRetryClicked()

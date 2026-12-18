@@ -63,6 +63,7 @@ namespace EvoDNA.Interaction
 
             ElevatorController source = GetElevator(sourceFloor);
             ElevatorController target = GetElevator(targetFloor);
+            Transform sourceArrivalPoint = GetArrivalPoint(sourceFloor);
             Transform arrivalPoint = GetArrivalPoint(targetFloor);
             FirstPersonController player = interactor.GetComponent<FirstPersonController>();
 
@@ -70,21 +71,27 @@ namespace EvoDNA.Interaction
             if (!source.HasPower || !target.HasPower) return;
             if (source.IsMoving || target.IsMoving) return;
 
-            StartCoroutine(TravelRoutine(source, target, arrivalPoint, player, targetFloor));
+            StartCoroutine(TravelRoutine(source, target, sourceArrivalPoint, arrivalPoint, player, targetFloor));
         }
 
         // Quá trình di chuyển giữa các tầng.
-        private IEnumerator TravelRoutine(ElevatorController source, ElevatorController target, Transform arrivalPoint, FirstPersonController player, Floor targetFloor)
+        private IEnumerator TravelRoutine(ElevatorController source, ElevatorController target, Transform sourceArrivalPoint, Transform arrivalPoint, FirstPersonController player, Floor targetFloor)
         {
             isTravelling = true;
             player.SetElevatorLock(true);
 
+            // Nếu người chơi đang đứng sát khung cửa khi bấm chọn tầng -> kéo gọn vào trong cabin trước khi đóng cửa
+            if (sourceArrivalPoint != null && source.IsPlayerInDoorway())
+            {
+                player.TeleportToElevator(sourceArrivalPoint, preserveLookRotation: true);
+            }
+
             // Đóng cửa tầng xuất phát.
-            source.CloseDoors();
+            source.CloseDoors(forceClose: true);
             yield return new WaitUntil(() => !source.IsMoving);
 
             // Đảm bảo cửa tầng đích đã đóng.
-            target.CloseDoors();
+            target.CloseDoors(forceClose: true);
             yield return new WaitUntil(() => !target.IsMoving);
 
             // Mô phỏng thời gian thang máy di chuyển kèm âm thanh chạy & thông báo
@@ -94,7 +101,6 @@ namespace EvoDNA.Interaction
             {
                 GameHUDManager.Instance.ShowNotification($"Thang máy đang di chuyển đến {floorName}...", travelDuration);
             }
-            Debug.Log("[Elevator] Đang di chuyển đến tầng " + targetFloor);
             yield return new WaitForSeconds(travelDuration);
 
             AudioManager.Instance.SetElevatorMoveLoop(false);
@@ -121,8 +127,6 @@ namespace EvoDNA.Interaction
                 string cpName = targetFloor == Floor.F2 ? "CP4 - Tới Tầng 2 (F2)" : $"Checkpoint - {floorName}";
                 ph.SaveCheckpoint(player.transform.position, player.transform.rotation, cpName, notify: false);
             }
-
-            Debug.Log("[Elevator] Đã đến tầng " + targetFloor);
         }
     }
 }

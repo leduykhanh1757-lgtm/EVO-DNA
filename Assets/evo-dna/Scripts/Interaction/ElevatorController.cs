@@ -1,12 +1,15 @@
 using System.Collections;
 using UnityEngine;
 using EvoDNA.Audio;
+using EvoDNA.Player;
 using EvoDNA.UI;
 
 namespace EvoDNA.Interaction
 {
     public class ElevatorController : MonoBehaviour, IInteractable
     {
+        private static readonly WaitForSeconds WaitSensorPoll = new WaitForSeconds(0.25f);
+
         [Header("Power Settings")]
         [SerializeField] private GeneratorController generator;
 
@@ -20,6 +23,7 @@ namespace EvoDNA.Interaction
         [SerializeField] private float autoCloseDelay = 3f;
 
         private Coroutine autoCloseCoroutine;
+        private Coroutine moveCoroutine;
 
         private Vector3 leftOpenPosition;
         private Vector3 rightOpenPosition;
@@ -27,11 +31,29 @@ namespace EvoDNA.Interaction
         private Vector3 leftClosedPosition;
         private Vector3 rightClosedPosition;
 
+        // Vùng cảm biến khung cửa (Light-curtain) chống kẹt CharacterController
+        private Vector3 slideAxis;
+        private Vector3 doorNormal;
+        private Vector3 doorwayCenter;
+        private float doorwayHalfWidth;
+        private float doorwayHalfDepth;
+        private float doorwayMinY;
+        private float doorwayMaxY;
+        private bool hasDoorwayBounds;
+
+        private Collider[] leftDoorColliders;
+        private Collider[] rightDoorColliders;
+        private CharacterController cachedPlayerController;
+        private float lastSensorNotifyTime = -10f;
+
         private bool isOpen;
         private bool isMoving;
+        private bool isOpening;
+        private bool isTravelForcedClose;
 
         public bool IsOpen => isOpen;
         public bool IsMoving => isMoving;
+        public bool IsClosing => isMoving && !isOpening && !isTravelForcedClose;
 
         public bool HasPower =>
             generator != null && generator.PowerRestored;
@@ -59,6 +81,7 @@ namespace EvoDNA.Interaction
             rightClosedPosition =
                 rightOpenPosition - direction * slideDistance;
 
+            CacheDoorwaySensorGeometry();
             isOpen = true;
 
             // Lắng nghe sự kiện khôi phục nguồn điện.
@@ -71,10 +94,179 @@ namespace EvoDNA.Interaction
             }
         }
 
+        private void CacheDoorwaySensorGeometry()
+        {
+            leftDoorColliders = leftDoor.GetComponentsInChildren<Collider>(true);
+            rightDoorColliders = rightDoor.GetComponentsInChildren<Collider>(true);
+
+            Vector3 flatDir = rightOpenPosition - leftOpenPosition;
+            flatDir.y = 0f;
+            slideAxis = flatDir.sqrMagnitude > 0.0001f ? flatDir.normalized : transform.right;
+            doorNormal = Vector3.Cross(Vector3.up, slideAxis).normalized;
+
+            bool hasLeft = TryGetDoorBounds(leftDoor, leftDoorColliders, out Bounds leftBounds);
+            bool hasRight = TryGetDoorBounds(rightDoor, rightDoorColliders, out Bounds rightBounds);
+
+            if (hasLeft && hasRight)
+            {
+                Vector3 leftOffset = leftBounds.center - leftOpenPosition;
+                Vector3 rightOffset = rightBounds.center - rightOpenPosition;
+                Vector3 leftClosedCenter = leftClosedPosition + leftOffset;
+                Vector3 rightClosedCenter = rightClosedPosition + rightOffset;
+
+                doorwayCenter = (leftClosedCenter + rightClosedCenter) * 0.5f;
+                doorwayMinY = Mathf.Min(leftBounds.min.y, rightBounds.min.y);
+                doorwayMaxY = Mathf.Max(leftBounds.max.y, rightBounds.max.y);
+
+                float leftHalfW = ProjectExtents(leftBounds.extents, slideAxis);
+                float rightHalfW = ProjectExtents(rightBounds.extents, slideAxis);
+                float centerHalfGap = Mathf.Abs(Vector3.Dot(rightClosedCenter - leftClosedCenter, slideAxis)) * 0.5f;
+                doorwayHalfWidth = Mathf.Max(slideDistance, centerHalfGap + Mathf.Max(leftHalfW, rightHalfW));
+
+                float halfThickness = Mathf.Max(
+                    ProjectExtents(leftBounds.extents, doorNormal),
+                    ProjectExtents(rightBounds.extents, doorNormal));
+                doorwayHalfDepth = Mathf.Max(0.18f, halfThickness + 0.16f);
+            }
+            else
+            {
+                doorwayCenter = (leftClosedPosition + rightClosedPosition) * 0.5f;
+                doorwayMinY = doorwayCenter.y - 0.5f;
+                doorwayMaxY = doorwayCenter.y + 2.4f;
+                doorwayHalfWidth = Mathf.Max(0.8f, slideDistance);
+                doorwayHalfDepth = 0.45f;
+            }
+
+            hasDoorwayBounds = true;
+        }
+
+        private static bool TryGetDoorBounds(Transform doorRoot, Collider[] colliders, out Bounds combined)
+        {
+            combined = default;
+            bool initialized = false;
+
+            if (colliders != null)
+            {
+                for (int i = 0; i < colliders.Length; i++)
+                {
+                    Collider col = colliders[i];
+                    if (col == null || !col.enabled || col.isTrigger) continue;
+
+                    if (!initialized)
+                    {
+                        combined = col.bounds;
+                        initialized = true;
+                    }
+                    else
+                    {
+                        combined.Encapsulate(col.bounds);
+                    }
+                }
+            }
+
+            if (initialized) return true;
+
+            Renderer[] renderers = doorRoot.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer rend = renderers[i];
+                if (rend == null) continue;
+
+                if (!initialized)
+                {
+                    combined = rend.bounds;
+                    initialized = true;
+                }
+                else
+                {
+                    combined.Encapsulate(rend.bounds);
+                }
+            }
+
+            return initialized;
+        }
+
+        private static float ProjectExtents(Vector3 extents, Vector3 axis)
+        {
+            return Mathf.Abs(extents.x * axis.x) +
+                   Mathf.Abs(extents.y * axis.y) +
+                   Mathf.Abs(extents.z * axis.z);
+        }
+
+        private void EnsureCachedPlayer()
+        {
+            if (cachedPlayerController != null) return;
+
+            FirstPersonController fpc = FindFirstObjectByType<FirstPersonController>();
+            if (fpc != null)
+            {
+                cachedPlayerController = fpc.GetComponent<CharacterController>();
+            }
+        }
+
+        /// <summary>
+        /// Kiểm tra người chơi có đang đứng chắn trong khung cửa thang máy hay chạm vùng trượt cánh cửa không.
+        /// </summary>
+        public bool IsPlayerInDoorway()
+        {
+            if (!hasDoorwayBounds) return false;
+
+            EnsureCachedPlayer();
+            if (cachedPlayerController == null || !cachedPlayerController.enabled) return false;
+
+            Transform pt = cachedPlayerController.transform;
+            Vector3 playerCenter = pt.TransformPoint(cachedPlayerController.center);
+            float horizontalScale = Mathf.Max(Mathf.Abs(pt.lossyScale.x), Mathf.Abs(pt.lossyScale.z));
+            float playerRadius = Mathf.Max(0.25f, cachedPlayerController.radius * horizontalScale);
+            float playerHalfHeight = Mathf.Max(0.45f, cachedPlayerController.height * 0.5f * Mathf.Abs(pt.lossyScale.y));
+
+            // Giới hạn nghiêm theo trục Y để người chơi ở tầng khác trong cùng giếng thang không kích hoạt nhầm
+            float playerMinY = playerCenter.y - playerHalfHeight;
+            float playerMaxY = playerCenter.y + playerHalfHeight;
+            if (playerMaxY < doorwayMinY - 0.25f || playerMinY > doorwayMaxY + 0.25f) return false;
+
+            Vector3 delta = playerCenter - doorwayCenter;
+            float alongWidth = Mathf.Abs(Vector3.Dot(delta, slideAxis));
+            float alongDepth = Mathf.Abs(Vector3.Dot(delta, doorNormal));
+
+            if (alongWidth <= doorwayHalfWidth + 0.05f &&
+                alongDepth <= doorwayHalfDepth + playerRadius * 0.85f)
+            {
+                return true;
+            }
+
+            float padSqr = (playerRadius + 0.12f) * (playerRadius + 0.12f);
+            if (IsPointNearDoorColliders(playerCenter, padSqr, leftDoorColliders) ||
+                IsPointNearDoorColliders(playerCenter, padSqr, rightDoorColliders))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsPointNearDoorColliders(Vector3 point, float maxDistSqr, Collider[] colliders)
+        {
+            if (colliders == null) return false;
+
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                Collider col = colliders[i];
+                if (col == null || !col.enabled || col.isTrigger) continue;
+
+                if (col.bounds.SqrDistance(point) <= maxDistSqr)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         // Tự động đóng cửa khi máy phát cấp điện.
         private void HandlePowerRestored()
         {
-            CloseDoors();
+            CloseDoors(forceClose: false);
         }
 
         // Hủy đăng ký sự kiện khi đối tượng bị hủy.
@@ -88,6 +280,9 @@ namespace EvoDNA.Interaction
         {
             if (!HasPower)
                 return "Thang máy chưa có điện";
+
+            if (IsClosing)
+                return "[E] Mở lại cửa thang máy";
 
             if (isMoving)
                 return "Thang máy đang hoạt động...";
@@ -108,19 +303,27 @@ namespace EvoDNA.Interaction
                 }
                 return;
             }
-            if (isMoving) return;
+
+            // Cho phép bấm [E] đảo chiều mở lại ngay khi cửa đang đóng tự động
+            if (isMoving && !IsClosing) return;
 
             OpenDoors();
         }
 
-        // Tự động đóng cửa sau một khoảng thời gian.
+        // Tự động đóng cửa sau một khoảng thời gian (có cảm biến chờ người bước ra khỏi khung cửa).
         private IEnumerator AutoCloseRoutine()
         {
             yield return new WaitForSeconds(autoCloseDelay);
+
+            while (HasPower && isOpen && !isMoving && IsPlayerInDoorway())
+            {
+                yield return WaitSensorPoll;
+            }
+
             autoCloseCoroutine = null;
 
             if (HasPower && isOpen && !isMoving)
-                CloseDoors();
+                CloseDoors(forceClose: false);
         }
 
         // Hủy thời gian chờ tự động đóng cửa.
@@ -135,8 +338,18 @@ namespace EvoDNA.Interaction
         // Mở cửa thang máy.
         public void OpenDoors()
         {
-            if (!HasPower || isMoving) return;
-            if (leftDoor == null || rightDoor == null) return;
+            if (!HasPower || leftDoor == null || rightDoor == null) return;
+
+            if (isMoving)
+            {
+                // Nếu đang đóng bình thường (không phải đóng cưỡng bức lúc chuyển tầng) -> đảo chiều mở lại ngay
+                if (IsClosing)
+                {
+                    CancelAutoClose();
+                    StartDoorMove(opening: true, forceClose: false);
+                }
+                return;
+            }
 
             CancelAutoClose();
 
@@ -147,21 +360,49 @@ namespace EvoDNA.Interaction
                 return;
             }
 
-            StartCoroutine(MoveDoors(true));
+            StartDoorMove(opening: true, forceClose: false);
         }
 
         // Đóng cửa thang máy.
-        public void CloseDoors()
+        public void CloseDoors(bool forceClose = false)
         {
-            if (isMoving || !isOpen) return;
             if (leftDoor == null || rightDoor == null) return;
 
+            if (forceClose)
+            {
+                CancelAutoClose();
+                if (!isOpen && !isMoving) return;
+                StartDoorMove(opening: false, forceClose: true);
+                return;
+            }
+
+            if (isMoving || !isOpen) return;
+
             CancelAutoClose();
-            StartCoroutine(MoveDoors(false));
+            if (IsPlayerInDoorway())
+            {
+                autoCloseCoroutine = StartCoroutine(AutoCloseRoutine());
+                return;
+            }
+
+            StartDoorMove(opening: false, forceClose: false);
         }
 
-        // Điều khiển chuyển động hai cánh cửa.
-        private IEnumerator MoveDoors(bool opening)
+        private void StartDoorMove(bool opening, bool forceClose)
+        {
+            if (moveCoroutine != null)
+            {
+                StopCoroutine(moveCoroutine);
+                moveCoroutine = null;
+            }
+
+            isOpening = opening;
+            isTravelForcedClose = !opening && forceClose;
+            moveCoroutine = StartCoroutine(MoveDoors(opening, forceClose));
+        }
+
+        // Điều khiển chuyển động hai cánh cửa (kèm cảm biến chống kẹt).
+        private IEnumerator MoveDoors(bool opening, bool forceClose)
         {
             isMoving = true;
             AudioManager.Instance.PlayDoorToggle(transform.position, isSliding: true, opening);
@@ -177,22 +418,33 @@ namespace EvoDNA.Interaction
                 ? rightOpenPosition
                 : rightClosedPosition;
 
+            float fullDist = Vector3.Distance(leftOpenPosition, leftClosedPosition);
+            float remainingDist = Vector3.Distance(leftStart, leftTarget);
+            float ratio = fullDist > 0.001f ? Mathf.Clamp01(remainingDist / fullDist) : 1f;
+            float duration = Mathf.Max(0.15f, doorDuration * ratio);
             float elapsed = 0f;
-            float duration = Mathf.Max(0.01f, doorDuration);
 
             while (elapsed < duration)
             {
+                // Cảm biến an toàn: người chơi đứng giữa cửa đang đóng -> dừng đóng và tự trượt mở lại ngay
+                if (!opening && !forceClose && IsPlayerInDoorway())
+                {
+                    if (GameHUDManager.HasInstance && Time.time - lastSensorNotifyTime >= 2.0f)
+                    {
+                        lastSensorNotifyTime = Time.time;
+                        GameHUDManager.Instance.ShowNotification("Cảm biến cửa thang máy: Phát hiện người ở khung cửa, đang mở lại!", 1.8f);
+                    }
+
+                    moveCoroutine = null;
+                    StartDoorMove(opening: true, forceClose: false);
+                    yield break;
+                }
+
                 elapsed += Time.deltaTime;
+                float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
 
-                float t = Mathf.Clamp01(elapsed / duration);
-
-                t = Mathf.SmoothStep(0f, 1f, t);
-
-                leftDoor.position =
-                    Vector3.Lerp(leftStart, leftTarget, t);
-
-                rightDoor.position =
-                    Vector3.Lerp(rightStart, rightTarget, t);
+                leftDoor.position = Vector3.Lerp(leftStart, leftTarget, t);
+                rightDoor.position = Vector3.Lerp(rightStart, rightTarget, t);
 
                 yield return null;
             }
@@ -202,14 +454,15 @@ namespace EvoDNA.Interaction
 
             isOpen = opening;
             isMoving = false;
+            isTravelForcedClose = false;
+            moveCoroutine = null;
+
             // Bắt đầu đếm thời gian sau khi cửa mở hoàn toàn.
             if (opening && HasPower)
             {
                 CancelAutoClose();
                 autoCloseCoroutine = StartCoroutine(AutoCloseRoutine());
             }
-
-            Debug.Log(opening ? "[Elevator] Đã mở cửa." : "[Elevator] Đã đóng cửa.");
         }
     }
 }

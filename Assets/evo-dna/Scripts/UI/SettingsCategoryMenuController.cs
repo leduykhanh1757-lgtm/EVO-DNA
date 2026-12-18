@@ -171,7 +171,5 @@ public sealed class SettingsCategoryMenuController : MonoBehaviour
             binding.category.SetSelected(selected);
             binding.contentPage.SetActive(selected);
         }
-
-        Debug.Log($"[SettingsCategoryMenuController] Selected category: {category.name}", this);
     }
 }

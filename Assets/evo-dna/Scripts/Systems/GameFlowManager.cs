@@ -222,7 +222,6 @@ namespace EvoDNA.Systems
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             GameHUDManager.Instance.ShowFlowScreen(GameFlowState.MainMenu);
-            Debug.Log("[GameFlowManager] State -> MainMenu");
         }
 
         public void StartNewGame()
@@ -306,7 +305,6 @@ namespace EvoDNA.Systems
             Cursor.visible = true;
             GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Settings);
             GameHUDManager.Instance.RefreshSettingsPanel(this);
-            Debug.Log($"[GameFlowManager] State -> Settings (return to {stateBeforeSettings})");
         }
 
         public void CloseSettings()
@@ -326,7 +324,6 @@ namespace EvoDNA.Systems
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
                 GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Paused);
-                Debug.Log("[GameFlowManager] State -> Paused (closed Settings)");
             }
         }
 
@@ -375,7 +372,6 @@ namespace EvoDNA.Systems
             currentState = GameFlowState.Playing;
             Time.timeScale = 1f;
             GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Playing);
-            Debug.Log("[GameFlowManager] State -> Playing");
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
@@ -538,8 +534,6 @@ namespace EvoDNA.Systems
             {
                 GameHUDManager.Instance.RefreshSettingsPanel(this);
             }
-
-            Debug.Log("[GameFlowManager] Đã áp dụng và lưu cài đặt. Giữ nguyên trang Settings.");
         }
 
         public void SetMasterVolume(float value) { MasterVolume = Mathf.Clamp01(value); ApplySettingsToRuntime(); GameHUDManager.Instance.RefreshSettingsPanel(this); }

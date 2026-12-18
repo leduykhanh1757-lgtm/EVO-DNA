@@ -69,7 +69,7 @@ namespace EvoDNA.Interaction
                         4.0f);
                 }
             }
-            else
+            else if (category != ItemCategory.Handgun && category != ItemCategory.Ammo)
             {
                 GameHUDManager.Instance.ShowNotification(
                     "Đã nhặt: " + displayName,

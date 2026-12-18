@@ -187,7 +187,6 @@ namespace EvoDNA.UI
             popupRoot.SetActive(false);
             isReady = true;
             RefreshVisuals();
-            Debug.Log("[GeneratorPuzzleUI] MiniQuest3 UI đã liên kết thành công với Scene.");
         }
 
         private static Transform FindDescendant(Transform parent, string objectName)

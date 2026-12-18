@@ -310,6 +310,7 @@ namespace EvoDNA.Interaction
             }
 
             closedWorldPos = transform.position;
+            ApplyFloor2RuntimeAutoCorrections();
             ComputeDoorGeometry();
             EnsureDoorTriggerZone();
             CacheAttachedPartsInitialPose();
@@ -317,29 +318,30 @@ namespace EvoDNA.Interaction
             isUnlocked = (doorType == DoorType.Normal);
         }
 
+        private void ApplyFloor2RuntimeAutoCorrections()
+        {
+            // Sửa tự động trường hợp Cửa Phòng Server (Object_4.007) bị gắn nhầm thành Cửa Phòng Lab thường do bản Scene cũ gắn nhầm lên node gốc Demo_moitruong_0212
+            if (gameObject.name == "Object_4.007" && !requiresServerLockdownLift && doorType == DoorType.Normal)
+            {
+                ConfigureServerLockdownDoor("Cửa Phòng Server (Phong Tỏa)");
+            }
+            else if (gameObject.name == "Plane.001_Door_0" && doorType == DoorType.Normal && doorTitle == "Cửa Phòng Lab")
+            {
+                doorTitle = "Cửa Phòng An Ninh";
+            }
+        }
+
         private void EnsureDoorTriggerZone()
         {
-            Vector3 lossy = transform.lossyScale;
-            bool hasNegativeScale = lossy.x < 0f || lossy.y < 0f || lossy.z < 0f;
-
+            // Vô hiệu hóa các BoxCollider trigger gắn trực tiếp lên cánh cửa quay/trượt (dễ bị lệch trục hoặc xoay mất vùng bấm [E] khi mở cửa)
             BoxCollider[] boxes = GetComponents<BoxCollider>();
-            bool hasValidSelfTrigger = false;
             for (int i = 0; i < boxes.Length; i++)
             {
                 if (boxes[i] != null && boxes[i].isTrigger)
                 {
-                    if (hasNegativeScale)
-                    {
-                        boxes[i].enabled = false;
-                    }
-                    else
-                    {
-                        hasValidSelfTrigger = true;
-                    }
+                    boxes[i].enabled = false;
                 }
             }
-
-            if (hasValidSelfTrigger) return;
 
             Vector3 doorwayCenter = hingeWorldPos + closedCenterOffsetFromHinge;
             Quaternion doorwayRot = Quaternion.LookRotation(initialBladeDir, Vector3.up);
@@ -415,6 +417,30 @@ namespace EvoDNA.Interaction
             }
         }
 
+        private void SanitizeDistantAttachedParts(Bounds doorBounds)
+        {
+            if (attachedParts == null || attachedParts.Length == 0) return;
+
+            // Loại bỏ phụ kiện bị gán nhầm nằm cách cánh cửa quá 0.65m (tránh vật thể lạ bay theo cửa hoặc làm sai hướng bản lề)
+            const float maxAttachDistSqr = 0.65f * 0.65f;
+            for (int i = 0; i < attachedParts.Length; i++)
+            {
+                Transform part = attachedParts[i];
+                if (part == null || part == transform || part.IsChildOf(transform))
+                {
+                    attachedParts[i] = null;
+                    continue;
+                }
+
+                Renderer pr = part.GetComponentInChildren<Renderer>();
+                Vector3 partCenter = pr != null ? pr.bounds.center : part.position;
+                if (doorBounds.SqrDistance(partCenter) > maxAttachDistSqr)
+                {
+                    attachedParts[i] = null;
+                }
+            }
+        }
+
         private void ComputeDoorGeometry()
         {
             if (hingePivot == null)
@@ -445,6 +471,7 @@ namespace EvoDNA.Interaction
             if (rend != null)
             {
                 Bounds wb = rend.bounds;
+                SanitizeDistantAttachedParts(wb);
                 doorWidth = wideHorizontalVec.magnitude > 0.2f
                     ? wideHorizontalVec.magnitude
                     : Mathf.Max(0.4f, Mathf.Max(wb.size.x, wb.size.z));
@@ -1066,12 +1093,25 @@ namespace EvoDNA.Interaction
                 nLower.Contains("morguebox") ||
                 nLower.Contains("lockermed") ||
                 nLower.Contains("trashcontainer") ||
+                nLower.Contains("moitruong") ||
+                nLower.Contains("dobitrang") ||
+                nLower.Contains("environment") ||
+                nLower.Contains("a4_page") ||
+                nLower.Contains("table") ||
+                nLower.StartsWith("desk_") ||
                 nLower.StartsWith("sm_desk"))
             {
                 return true;
             }
 
-            Renderer rend = go.GetComponent<Renderer>();
+            // Chặn trường hợp DoorController bị gắn nhầm lên node gốc / container chứa nhiều vật thể con mà không có Mesh riêng
+            Renderer selfRend = go.GetComponent<Renderer>();
+            if (selfRend == null && go.transform.childCount > 4)
+            {
+                return true;
+            }
+
+            Renderer rend = selfRend;
             if (rend != null && rend.sharedMaterials != null)
             {
                 bool hasOnlyNonRoomMats = rend.sharedMaterials.Length > 0;

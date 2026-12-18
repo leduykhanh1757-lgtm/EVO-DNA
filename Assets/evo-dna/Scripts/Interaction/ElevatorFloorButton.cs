@@ -17,12 +17,17 @@ namespace EvoDNA.Interaction
             ElevatorController elevator = elevatorManager.GetElevator(sourceFloor);
 
             if (elevator == null || !elevator.HasPower) return "Thang máy chưa có điện";
-            if (elevatorManager.IsTravelling || elevator.IsMoving) return "Thang máy đang hoạt động...";
+            if (elevatorManager.IsTravelling) return "Thang máy đang hoạt động...";
 
-            // Nút tầng hiện tại dùng để mở hoặc giữ cửa.
+            // Nút tầng hiện tại dùng để mở, mở lại khi đang đóng, hoặc giữ cửa.
             if (sourceFloor == targetFloor)
+            {
+                if (elevator.IsClosing) return "[E] Mở lại cửa thang máy";
+                if (elevator.IsMoving) return "Thang máy đang hoạt động...";
                 return elevator.IsOpen ? "[E] Giữ cửa mở" : "[E] Mở cửa thang máy";
+            }
 
+            if (elevator.IsMoving) return "Thang máy đang hoạt động...";
             return "[E] Đến tầng " + targetFloor;
         }
 
@@ -33,15 +38,19 @@ namespace EvoDNA.Interaction
 
             ElevatorController elevator = elevatorManager.GetElevator(sourceFloor);
 
-            if (elevator == null || !elevator.HasPower || elevator.IsMoving) return;
+            if (elevator == null || !elevator.HasPower) return;
 
-            // Mở cửa nếu chọn tầng hiện tại.
+            // Mở hoặc đảo chiều mở lại cửa nếu chọn tầng hiện tại.
             if (sourceFloor == targetFloor)
             {
-                elevator.OpenDoors();
+                if (!elevator.IsMoving || elevator.IsClosing)
+                {
+                    elevator.OpenDoors();
+                }
                 return;
             }
 
+            if (elevator.IsMoving) return;
             elevatorManager.TravelToFloor(sourceFloor, targetFloor, interactor);
         }
     }

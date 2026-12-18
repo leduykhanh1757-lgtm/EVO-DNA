@@ -156,13 +156,13 @@ CharacterController:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Height: 1.85
+  m_Height: 2.15
   m_Radius: 0.32
   m_SlopeLimit: 45
   m_StepOffset: 0.4
   m_SkinWidth: 0.08
   m_MinMoveDistance: 0.001
-  m_Center: {x: 0, y: 0.925, z: 0}
+  m_Center: {x: 0, y: 1.075, z: 0}
 --- !u!114 &3724453435764259684
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -182,8 +182,10 @@ MonoBehaviour:
   crouchSpeed: 2.2
   jumpHeight: 1.25
   gravity: -19.62
-  standingHeight: 1.85
-  crouchingHeight: 1
+  standingHeight: 2.15
+  crouchingHeight: 1.15
+  standingEyeRatio: 0.93
+  crouchingEyeRatio: 0.85
   characterRadius: 0.32
   crouchTransitionSpeed: 10
   mouseSensitivity: 0.15
@@ -284,7 +286,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 31dd7366bebc6a7408f55c4cce7beae7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EvoDNA.Combat.HandgunWeapon
-  clipCapacity: 6
+  hasHandgun: 0
+  clipCapacity: 10
+  pickupClipAmmo: 10
   bulletDamage: 25
   fireRange: 30
   fireCooldown: 0.8
@@ -351,7 +355,7 @@ Transform:
   m_GameObject: {fileID: 5048691517863890499}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.65, z: 0}
+  m_LocalPosition: {x: 0, y: 2, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:

@@ -74,8 +74,6 @@ namespace EvoDNA.Interaction
             {
                 GameHUDManager.Instance.ShowNotification($"Đã lắp cầu chì máy phát ({installedFuses}/{requiredFuses}).", 2.0f);
             }
-            Debug.Log($"[Generator] Đã lắp cầu chì: " +
-                      $"{installedFuses}/{requiredFuses}");
 
             return true;
         }
@@ -98,7 +96,6 @@ namespace EvoDNA.Interaction
             {
                 GameHUDManager.Instance.ShowNotification("Đã quấn băng dính cách điện sửa dây máy phát!", 2.2f);
             }
-            Debug.Log("[Generator] Đã sửa dây điện.");
 
             return true;
         }
@@ -119,7 +116,6 @@ namespace EvoDNA.Interaction
             {
                 GameHUDManager.Instance.ShowNotification("Đã nối mạch điện máy phát! Bấm [E] để gạt cần khởi động.", 2.6f);
             }
-            Debug.Log("[Generator] Đã hoàn thành mạch điện.");
 
             return true;
         }
@@ -145,8 +141,6 @@ namespace EvoDNA.Interaction
                 GameHUDManager.Instance.ShowNotification("Đang khởi động máy phát điện Tầng hầm...", startupDuration);
             }
 
-            Debug.Log("[Generator] Đang khởi động...");
-
             yield return new WaitForSeconds(startupDuration);
 
             powerRestored = true;
@@ -168,8 +162,6 @@ namespace EvoDNA.Interaction
             {
                 ph.SaveCheckpoint(ph.transform.position, ph.transform.rotation, "CP4 - Điện Tầng Hầm & Thang Máy", notify: false);
             }
-
-            Debug.Log("[Generator] Đã khôi phục nguồn điện!");
         }
 
         public void RestoreFromCheckpoint(int savedFuses, bool savedWire, bool savedCircuit, bool savedPower)
@@ -209,11 +201,6 @@ namespace EvoDNA.Interaction
             // Tự động tìm các đèn có GeneratorLight.
             specialLights =
                 poweredLightsRoot.GetComponentsInChildren<GeneratorLight>(true);
-
-            Debug.Log($"[Generator] Đã tìm thấy {poweredLights.Length} nguồn sáng " +
-                      $"và {poweredLightFixtures.Length} mặt đèn.");
-
-            Debug.Log($"[Generator] Đã tìm thấy {specialLights.Length} đèn đặc biệt.");
         }
 
         private void UpdatePoweredLights()

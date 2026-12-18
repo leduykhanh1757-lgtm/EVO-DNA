@@ -112,8 +112,6 @@ namespace EvoDNA.Interaction
 
             isCompleted = true;
 
-            Debug.Log("[GeneratorPuzzle] Hoàn thành mạch điện!");
-
             OnPuzzleCompleted?.Invoke();
         }
 
@@ -126,8 +124,6 @@ namespace EvoDNA.Interaction
             isCompleted = false;
 
             OnPathChanged?.Invoke();
-
-            Debug.Log($"[GeneratorPuzzle] {VisitedCells}/{TotalCells}");
         }
     }
 }

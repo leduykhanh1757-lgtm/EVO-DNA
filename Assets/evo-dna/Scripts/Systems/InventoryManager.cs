@@ -51,7 +51,7 @@ namespace EvoDNA.Systems
         public const int MaxMedkitCount = 3;
         public const int MaxBandageCount = 3;
         public const int MaxChemicalCount = 2;
-        public const int MaxAmmoCount = 18;
+        public const int MaxAmmoCount = 30;
 
         [Header("Collected Items in 9-Slot Hotbar (GDD)")]
         [SerializeField] private List<InventoryEntry> items = new List<InventoryEntry>();
@@ -188,6 +188,14 @@ namespace EvoDNA.Systems
         public void AddDocument(string docId, string title, string content, Sprite previewImage = null)
         {
             if (string.IsNullOrEmpty(docId)) return;
+            if (previewImage == null)
+            {
+                previewImage = GameHUDManager.ResolveDocumentSprite(docId);
+            }
+            else
+            {
+                GameHUDManager.RegisterDocumentSprite(docId, previewImage);
+            }
 
             for (int i = 0; i < documents.Count; i++)
             {
@@ -354,8 +362,9 @@ namespace EvoDNA.Systems
                     string usbBody = "DỮ LIỆU TRÍCH XUẤT TỪ USB BẢO MẬT\n\n" +
                                      "- Mã mở khóa cửa phòng thí nghiệm sơ cấp: 97805\n" +
                                      "- Hệ thống Cửa Điện Tầng 1 đã bị ngắt mạch an toàn. Cần tìm Hộp Cầu Chì và nối lại mạch màu trực tiếp tại Cửa Điện để khôi phục hoạt động.";
-                    AddDocument("doc_usb_security", "Dữ Liệu USB Bảo Mật", usbBody);
-                    GameHUDManager.Instance.OpenDocumentViewer("Dữ Liệu USB Bảo Mật", usbBody);
+                    Sprite usbSprite = GameHUDManager.ResolveDocumentSprite("doc_usb_security");
+                    AddDocument("doc_usb_security", "Dữ Liệu USB Bảo Mật", usbBody, usbSprite);
+                    GameHUDManager.Instance.OpenDocumentViewer("Dữ Liệu USB Bảo Mật", usbBody, usbSprite);
                     return false;
                 }
 
@@ -422,6 +431,46 @@ namespace EvoDNA.Systems
                 }
             }
             return false;
+        }
+
+        public int ConsumeCategoryAmount(ItemCategory category, int amount)
+        {
+            if (amount <= 0) return 0;
+
+            int remaining = amount;
+            int consumedTotal = 0;
+
+            for (int i = 0; i < items.Count && remaining > 0; )
+            {
+                if (items[i].category != category || items[i].count <= 0)
+                {
+                    i++;
+                    continue;
+                }
+
+                int take = Mathf.Min(remaining, items[i].count);
+                InventoryEntry updated = items[i];
+                updated.count -= take;
+                remaining -= take;
+                consumedTotal += take;
+
+                if (updated.count <= 0)
+                {
+                    items.RemoveAt(i);
+                }
+                else
+                {
+                    items[i] = updated;
+                    i++;
+                }
+            }
+
+            if (consumedTotal > 0)
+            {
+                NotifyChanged();
+            }
+
+            return consumedTotal;
         }
 
         public bool ConsumeItemCount(string itemId, int amount = 1)
@@ -534,6 +583,15 @@ namespace EvoDNA.Systems
         {
             items = loadedItems != null ? new List<InventoryEntry>(loadedItems) : new List<InventoryEntry>();
             documents = loadedDocuments != null ? new List<CollectedDocument>(loadedDocuments) : new List<CollectedDocument>();
+            for (int i = 0; i < documents.Count; i++)
+            {
+                if (documents[i].previewImage == null && !string.IsNullOrEmpty(documents[i].documentId))
+                {
+                    CollectedDocument restored = documents[i];
+                    restored.previewImage = GameHUDManager.ResolveDocumentSprite(restored.documentId);
+                    documents[i] = restored;
+                }
+            }
             storedPropInstances.Clear();
             SelectedHotbarIndex = -1;
             SaveInventoryAtCheckpoint();
