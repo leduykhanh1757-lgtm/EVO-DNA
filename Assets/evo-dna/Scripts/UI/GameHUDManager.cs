@@ -199,6 +199,7 @@ namespace EvoDNA.UI
         private Component sceneItemNameText;
         private Component sceneItemQuantityText;
         private Component sceneItemDescriptionText;
+        private ScrollRect sceneItemDescriptionScroll;
         private Image sceneItemPreviewImage;
         private readonly List<Button> sceneInventorySlotButtons = new List<Button>(9);
         private bool showingDocumentsTab;
@@ -2849,6 +2850,8 @@ namespace EvoDNA.UI
                 sceneItemNameText = FindTextComponent(FindChildRecursive(detail, "ItemName"));
                 sceneItemQuantityText = FindTextComponent(FindChildRecursive(detail, "ItemQuantity"));
                 sceneItemDescriptionText = FindTextComponent(FindChildRecursive(detail, "ItemDescription"));
+                // Mô tả / nội dung tài liệu dài nằm trong khung cuộn ItemDescriptionScroll để không tràn xuống Hotbar.
+                sceneItemDescriptionScroll = sceneItemDescriptionText != null ? sceneItemDescriptionText.GetComponentInParent<ScrollRect>(true) : null;
                 // Không can thiệp vào thiết lập hiển thị tên tài liệu.
                 // Giữ nguyên wrapping, overflow, font size và alignment đã cấu hình trong Scene.
                 TMP_Text descriptionLabel = sceneItemDescriptionText as TMP_Text;
@@ -2951,6 +2954,7 @@ namespace EvoDNA.UI
                 if (sceneItemQuantityText != null) sceneItemQuantityText.gameObject.SetActive(false);
                 SetComponentText(sceneItemNameText, "CHỌN TÀI LIỆU");
                 SetComponentText(sceneItemDescriptionText, "Chọn một tài liệu trong danh sách để xem ảnh.");
+                ResetItemDescriptionScroll();
                 if (sceneItemPreviewImage != null) sceneItemPreviewImage.gameObject.SetActive(false);
                 return;
             }
@@ -2960,6 +2964,7 @@ namespace EvoDNA.UI
             SetComponentText(sceneItemNameText, doc.title);
             string fullContent = string.IsNullOrWhiteSpace(doc.content) ? "Tài liệu đã thu thập." : doc.content.Trim();
             SetComponentText(sceneItemDescriptionText, fullContent);
+            ResetItemDescriptionScroll();
             if (sceneItemPreviewImage != null)
             {
                 Sprite resolvedPreview = doc.previewImage != null ? doc.previewImage : ResolveDocumentSprite(doc.documentId);
@@ -2992,6 +2997,7 @@ namespace EvoDNA.UI
                 SetComponentText(sceneItemNameText, "CHỌN VẬT PHẨM");
                 SetComponentText(sceneItemQuantityText, "| số lượng: 00");
                 SetComponentText(sceneItemDescriptionText, "Chọn một vật phẩm trong túi đồ để xem thông tin.");
+                ResetItemDescriptionScroll();
                 if (sceneItemPreviewImage != null) sceneItemPreviewImage.gameObject.SetActive(false);
                 return;
             }
@@ -2999,12 +3005,22 @@ namespace EvoDNA.UI
             SetComponentText(sceneItemNameText, entry.displayName);
             SetComponentText(sceneItemQuantityText, $"| số lượng: {entry.count:00}");
             SetComponentText(sceneItemDescriptionText, GetInventoryItemDescription(entry.category));
+            ResetItemDescriptionScroll();
             if (sceneItemPreviewImage != null)
             {
                 sceneItemPreviewImage.sprite = GetHotbarIcon(entry.itemId, entry.category);
                 sceneItemPreviewImage.preserveAspect = true;
                 sceneItemPreviewImage.gameObject.SetActive(sceneItemPreviewImage.sprite != null);
             }
+        }
+
+        private void ResetItemDescriptionScroll()
+        {
+            if (sceneItemDescriptionScroll == null || sceneItemDescriptionScroll.content == null) return;
+            // Đổi nội dung -> tính lại chiều cao rồi đưa khung cuộn về đầu
+            LayoutRebuilder.ForceRebuildLayoutImmediate(sceneItemDescriptionScroll.content);
+            sceneItemDescriptionScroll.StopMovement();
+            sceneItemDescriptionScroll.verticalNormalizedPosition = 1f;
         }
 
         private string GetInventoryItemDescription(ItemCategory category)

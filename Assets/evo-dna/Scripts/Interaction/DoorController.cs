@@ -34,6 +34,24 @@ namespace EvoDNA.Interaction
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStaticState()
         {
+            ClearStaticFlags();
+
+            // Biến static không tự về mặc định khi tải lại Scene (Về Menu / Chơi mới),
+            // nên xóa lại mỗi lần Scene được tải; tải khe lưu sẽ gán lại sau đó.
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= HandleSceneLoaded;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += HandleSceneLoaded;
+        }
+
+        private static void HandleSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
+        {
+            if (mode == UnityEngine.SceneManagement.LoadSceneMode.Single)
+            {
+                ClearStaticFlags();
+            }
+        }
+
+        private static void ClearStaticFlags()
+        {
             ActiveTriggerDoor = null;
             IsPasscodePopupOpen = false;
             IsElectricPowerUnlocked = false;

@@ -1830,6 +1830,35 @@ namespace EvoDNA.AI
                 if (navAgent != null) navAgent.enabled = false;
                 if (idleLoopSource != null && idleLoopSource.isPlaying) idleLoopSource.Stop();
                 transform.SetPositionAndRotation(savedPos, savedRot);
+
+                // Tải khe lưu vào Scene mới: quái chưa từng chạy Die() nên phải dựng lại tư thế xác
+                // (va chạm thấp, hoạt ảnh nằm, đèn DNA) giống hệt lúc chết.
+                if (selfCollider is CapsuleCollider cap)
+                {
+                    cap.height = 0.45f;
+                    cap.radius = 0.35f;
+                    cap.center = new Vector3(0f, 0.22f, 0f);
+                }
+
+                float scale = Mathf.Max(0.1f, transform.localScale.y);
+                hasDeadFloorY = TrySampleFloorY(transform.position, scale, out deadFloorY);
+
+                if (animator != null && savedActive)
+                {
+                    animator.speed = 1f;
+                    animator.SetFloat(SpeedHash, 0f);
+                    animator.SetBool(IsDeadHash, true);
+                    // Tua nhanh để hoạt ảnh ngã chạy xong ngay, không thấy quái đứng rồi mới ngã
+                    for (int i = 0; i < 24; i++)
+                    {
+                        animator.Update(0.25f);
+                    }
+                }
+
+                if (!savedAbsorbed && dnaRedGlowLight == null)
+                {
+                    CreateRedDnaGlow();
+                }
                 if (dnaRedGlowLight != null)
                 {
                     dnaRedGlowLight.enabled = !savedAbsorbed;

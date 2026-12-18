@@ -593,9 +593,45 @@ namespace EvoDNA.Systems
                 }
             }
             storedPropInstances.Clear();
+            RelinkStoredPropsAfterLoad();
             SelectedHotbarIndex = -1;
             SaveInventoryAtCheckpoint();
             NotifyChanged();
+        }
+
+        /// <summary>
+        /// File lưu chỉ ghi ô trong túi, không ghi vật thật đang cất. Sau khi tải, gắn lại mỗi ô
+        /// với vật DraggableProp đang ẩn cùng ItemId (SaveManager đã khôi phục đồ vật trước túi đồ),
+        /// để vẫn lấy ra / ném được.
+        /// </summary>
+        private void RelinkStoredPropsAfterLoad()
+        {
+            DraggableProp[] allProps = FindObjectsByType<DraggableProp>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            HashSet<DraggableProp> used = new HashSet<DraggableProp>();
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                string id = items[i].itemId;
+                int needed = items[i].count;
+                if (string.IsNullOrEmpty(id) || needed <= 0) continue;
+
+                for (int p = 0; p < allProps.Length && needed > 0; p++)
+                {
+                    DraggableProp prop = allProps[p];
+                    if (prop == null || used.Contains(prop)) continue;
+                    if (prop.gameObject.activeSelf || !prop.CanStoreInInventory) continue;
+                    if (!string.Equals(prop.ItemId, id, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    if (!storedPropInstances.TryGetValue(id, out Stack<DraggableProp> stack))
+                    {
+                        stack = new Stack<DraggableProp>();
+                        storedPropInstances[id] = stack;
+                    }
+                    stack.Push(prop);
+                    used.Add(prop);
+                    needed--;
+                }
+            }
         }
 
         private void NotifyChanged()
