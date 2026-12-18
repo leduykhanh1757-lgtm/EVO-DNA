@@ -275,48 +275,45 @@ namespace EvoDNA.AI
         private void RelocateAwayFromElevatorDoorIfNeeded(float scale)
         {
             if (variant != MonsterVariant.Infiltrator_Floor2) return;
-            if (!ElevatorController.IsNearAnyElevatorDoor(transform.position, 6.5f)) return;
+            // Chỉ dịch chuyển khi quái bị đặt quá sát ngay cửa thang máy (< 4.5m)
+            if (!ElevatorController.IsNearAnyElevatorDoor(transform.position, 4.5f)) return;
 
             Vector3 chosenPos = Vector3.zero;
+            float bestScore = -1f;
             bool found = false;
+            Vector3 fromEye = transform.position + Vector3.up * (1.2f * scale);
 
-            // Ưu tiên chọn 1 waypoint hợp lệ trên cùng tầng nằm sâu trong hành lang (cách cửa thang máy > 7m)
+            // Chỉ chọn waypoint nằm TRONG CÙNG HÀNH LANG (có đường nhìn thẳng không bị tường/cửa chắn)
+            // để tuyệt đối không bao giờ dịch chuyển quái vào bên trong phòng kín.
             for (int i = 0; i < discoveredWaypoints.Count; i++)
             {
                 Vector3 wp = discoveredWaypoints[i];
-                if (Mathf.Abs(wp.y - transform.position.y) > 1.5f * scale) continue;
-                if (ElevatorController.IsNearAnyElevatorDoor(wp, 7.0f)) continue;
+                if (Mathf.Abs(wp.y - transform.position.y) > 1.2f * scale) continue;
+                if (ElevatorController.IsNearAnyElevatorDoor(wp, 5.5f)) continue;
 
                 float dSqr = (wp - transform.position).sqrMagnitude;
-                if (dSqr >= 36f && dSqr <= 324f && IsPointReachableWithCompletePath(wp))
+                if (dSqr < 30f || dSqr > 225f) continue;
+
+                Vector3 toEye = wp + Vector3.up * (1.2f * scale);
+                if (IsSegmentBlockedByWorld(fromEye, toEye) || IsSegmentBlockedByWorld(toEye, fromEye))
                 {
+                    continue;
+                }
+
+                if (!IsPointReachableWithCompletePath(wp)) continue;
+
+                float edgeClearance = 0.5f;
+                if (NavMesh.FindClosestEdge(wp, out NavMeshHit edgeHit, NavMesh.AllAreas))
+                {
+                    edgeClearance = edgeHit.distance;
+                }
+
+                float score = edgeClearance * 3.0f + Mathf.Min(12f, Mathf.Sqrt(dSqr)) * 0.25f;
+                if (score > bestScore)
+                {
+                    bestScore = score;
                     chosenPos = wp;
                     found = true;
-                    break;
-                }
-            }
-
-            // Dự phòng: lấy điểm trên NavMesh dọc hành lang trung tâm Tầng 2 (+Z từ cửa thang máy)
-            if (!found)
-            {
-                Vector3[] fallbackOffsets =
-                {
-                    new Vector3(-6.0f, 0f, 7.5f),
-                    new Vector3(0.0f, 0f, 7.5f),
-                    new Vector3(-11.0f, 0f, 6.5f),
-                    new Vector3(5.5f, 0f, 7.0f)
-                };
-                for (int i = 0; i < fallbackOffsets.Length; i++)
-                {
-                    Vector3 probe = transform.position + fallbackOffsets[i];
-                    if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 3.5f * scale, NavMesh.AllAreas) &&
-                        Mathf.Abs(hit.position.y - transform.position.y) <= 1.5f * scale &&
-                        !ElevatorController.IsNearAnyElevatorDoor(hit.position, 6.5f))
-                    {
-                        chosenPos = hit.position;
-                        found = true;
-                        break;
-                    }
                 }
             }
 
