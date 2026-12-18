@@ -204,6 +204,14 @@ namespace EvoDNA.Interaction
             InventoryManager inv = interactor.GetComponent<InventoryManager>();
             if (inv == null) inv = interactor.AddComponent<InventoryManager>();
 
+            // Kiểm tra trước khi đổi trạng thái: túi không nhận được -> vật vẫn nằm trên tay
+            if (!inv.CanAddItem(ItemId, itemCategory, 1))
+            {
+                GameHUDManager.Instance.ShowNotification(
+                    "Hành trang đã đầy hoặc đạt giới hạn vật phẩm này!", 2.2f);
+                return false;
+            }
+
             isCarried = false;
             isThrown = false;
             holderCamera = null;
@@ -578,7 +586,7 @@ namespace EvoDNA.Interaction
                 }
             }
 
-            // Kiểm tra thêm bằng Bounds của các vật thể ngay bên dưới (chống lọt khe bàn/xe đẩy)
+            // Kiểm tra thêm bằng Bounds của các vật thể ngay bên dưới 
             Vector3 probeCenter = new Vector3(worldX, (startTopY + defaultFloorY) * 0.5f, worldZ);
             Vector3 probeHalfExtents = new Vector3(horizontalRadius * 0.55f, Mathf.Max(0.5f * scale, (startTopY - defaultFloorY) * 0.5f), horizontalRadius * 0.55f);
             int overlapCount = Physics.OverlapBoxNonAlloc(probeCenter, probeHalfExtents, overlapHits, Quaternion.identity, ~0, QueryTriggerInteraction.Ignore);

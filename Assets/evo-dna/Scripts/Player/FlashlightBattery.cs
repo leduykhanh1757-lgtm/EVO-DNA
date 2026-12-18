@@ -8,7 +8,7 @@ namespace EvoDNA.Player
     public class FlashlightBattery : MonoBehaviour
     {
         [Header("Battery Settings")]
-        [SerializeField] private float batteryCapacity = 300f;
+        [SerializeField] private float batteryCapacity = 180f;
         [SerializeField] private float normalDrainRate = 1f;
         [SerializeField] private float uvDrainRate = 2f;
 

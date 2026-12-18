@@ -284,13 +284,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 31dd7366bebc6a7408f55c4cce7beae7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EvoDNA.Combat.HandgunWeapon
-  clipCapacity: 7
-  currentClipAmmo: 7
-  reserveAmmo: 14
-  bulletDamage: 35
-  fireRange: 35
-  fireCooldown: 0.28
-  reloadDuration: 1.15
+  clipCapacity: 6
+  bulletDamage: 25
+  fireRange: 30
+  fireCooldown: 0.8
+  reloadDuration: 2
   cameraTransform: {fileID: 0}
   handgunPrefab: {fileID: 0}
   hipLocalPos: {x: 0.24, y: -0.22, z: 0.46}
