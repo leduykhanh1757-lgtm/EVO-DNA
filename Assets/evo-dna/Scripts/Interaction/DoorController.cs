@@ -29,6 +29,8 @@ namespace EvoDNA.Interaction
         public static bool IsAnyDoorCapturingInput => ActiveTriggerDoor != null || IsPasscodePopupOpen || CircuitPuzzleUI.IsPuzzleOpen;
         public static bool IsElectricPowerUnlocked { get; private set; }
         public static bool IsServerRoomLockdownLifted { get; private set; }
+        // Sprint 4: Cửa Thoát Hiểm chính chỉ mở được sau khi hạ Subject Zero
+        public static bool IsSubjectZeroDefeated { get; private set; }
         private static int lastDoorInteractFrame = -1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -56,6 +58,7 @@ namespace EvoDNA.Interaction
             IsPasscodePopupOpen = false;
             IsElectricPowerUnlocked = false;
             IsServerRoomLockdownLifted = false;
+            IsSubjectZeroDefeated = false;
             lastDoorInteractFrame = -1;
         }
 
@@ -71,6 +74,15 @@ namespace EvoDNA.Interaction
         public static void SetServerRoomLockdownLifted(bool lifted)
         {
             IsServerRoomLockdownLifted = lifted;
+            if (ActiveTriggerDoor != null)
+            {
+                ActiveTriggerDoor.RefreshDoorPromptUI();
+            }
+        }
+
+        public static void SetSubjectZeroDefeated(bool defeated)
+        {
+            IsSubjectZeroDefeated = defeated;
             if (ActiveTriggerDoor != null)
             {
                 ActiveTriggerDoor.RefreshDoorPromptUI();
@@ -117,6 +129,8 @@ namespace EvoDNA.Interaction
         [SerializeField] private bool requiresFusePower = false;
         [Tooltip("Bật cho cửa Phòng Server Tầng 2 (CĐ6): Phải bấm nút Gỡ Phong Tỏa trong Phòng Giám Đốc mới mở được")]
         [SerializeField] private bool requiresServerLockdownLift = false;
+        [Tooltip("Sprint 4 - Cửa Thoát Hiểm chính: Phải hạ Trùm Subject Zero thì cửa mới nhận thẻ / mở được")]
+        [SerializeField] private bool requiresSubjectZeroDefeated = false;
 
         // Runtime cached geometry (scale-safe 1x & 20x)
         private Vector3 closedWorldPos;
@@ -161,6 +175,7 @@ namespace EvoDNA.Interaction
         public bool IsLockedForMonster =>
             (requiresFusePower && !IsElectricPowerUnlocked) ||
             (requiresServerLockdownLift && !IsServerRoomLockdownLifted) ||
+            (requiresSubjectZeroDefeated && !IsSubjectZeroDefeated) ||
             (doorType != DoorType.Normal && !isUnlocked);
 
         public void RestoreFromCheckpoint(bool savedOpen, bool savedUnlocked)
@@ -699,6 +714,13 @@ namespace EvoDNA.Interaction
                 DNAAbilitySystem dna = cachedPlayer != null ? cachedPlayer.GetComponent<DNAAbilitySystem>() : null;
                 if (dna != null) dna.CancelCloakOnAction();
 
+                if (requiresSubjectZeroDefeated && !IsSubjectZeroDefeated)
+                {
+                    AudioManager.Instance.PlayDoorLocked(transform.position);
+                    GameHUDManager.Instance.ShowNotification("CỬA THOÁT HIỂM ĐANG PHONG TỎA! Subject Zero vẫn còn sống — hãy hạ nó trước.", 3.0f);
+                    return;
+                }
+
                 if (requiresServerLockdownLift && !IsServerRoomLockdownLifted)
                 {
                     AudioManager.Instance.PlayDoorLocked(transform.position);
@@ -845,7 +867,11 @@ namespace EvoDNA.Interaction
             }
 
             string promptText;
-            if (requiresServerLockdownLift && !IsServerRoomLockdownLifted)
+            if (requiresSubjectZeroDefeated && !IsSubjectZeroDefeated)
+            {
+                promptText = $"{doorTitle} đang PHONG TỎA (Hạ Subject Zero trước)";
+            }
+            else if (requiresServerLockdownLift && !IsServerRoomLockdownLifted)
             {
                 promptText = "Cửa Phòng Server đang PHONG TỎA (Gỡ tại Phòng Giám Đốc)";
             }

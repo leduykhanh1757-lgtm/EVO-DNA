@@ -453,6 +453,19 @@ namespace EvoDNA.Interaction
                         continue;
                     }
 
+                    // Sprint 4: Ném trúng Trùm Subject Zero (hóa chất làm choáng 2s, lộ lõi)
+                    SubjectZeroAI boss = col.GetComponentInParent<SubjectZeroAI>();
+                    if (boss != null && !boss.IsDead)
+                    {
+                        boss.ReceiveHit(throwDamage, col);
+                        if (GetComponent<ChemicalBreak>() != null && !boss.IsDead)
+                        {
+                            boss.ApplyStun(2f);
+                        }
+                        LandAfterThrow(currentCenter, scale);
+                        return;
+                    }
+
                     MonsterAI monster = col.GetComponentInParent<MonsterAI>();
                     if (monster != null && !monster.IsDead)
                     {
@@ -490,6 +503,19 @@ namespace EvoDNA.Interaction
                 if (IsIgnoredCollider(col))
                 {
                     continue;
+                }
+
+                // Sprint 4: Ném trúng Trùm Subject Zero (hóa chất làm choáng 2s, lộ lõi)
+                SubjectZeroAI boss = col.GetComponentInParent<SubjectZeroAI>();
+                if (boss != null && !boss.IsDead)
+                {
+                    boss.ReceiveHit(throwDamage, col);
+                    if (GetComponent<ChemicalBreak>() != null && !boss.IsDead)
+                    {
+                        boss.ApplyStun(2f);
+                    }
+                    LandAfterThrow(currentCenter, scale);
+                    return;
                 }
 
                 MonsterAI monster = col.GetComponentInParent<MonsterAI>();

@@ -136,6 +136,7 @@ namespace EvoDNA.Systems
         // World snapshot
         private bool savedElectricPowerUnlocked;
         private bool savedServerLockdownLifted;
+        private bool savedSubjectZeroDefeated;
         private readonly List<DoorStateSnapshot> doorSnapshots = new List<DoorStateSnapshot>(64);
         private readonly List<MonsterStateSnapshot> monsterSnapshots = new List<MonsterStateSnapshot>(16);
         private readonly List<PropStateSnapshot> propSnapshots = new List<PropStateSnapshot>(64);
@@ -229,6 +230,7 @@ namespace EvoDNA.Systems
             // 1. Nguồn điện & toàn bộ Cửa
             savedElectricPowerUnlocked = DoorController.IsElectricPowerUnlocked;
             savedServerLockdownLifted = DoorController.IsServerRoomLockdownLifted;
+            savedSubjectZeroDefeated = DoorController.IsSubjectZeroDefeated;
             doorSnapshots.Clear();
             DoorController[] allDoors = FindObjectsByType<DoorController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < allDoors.Length; i++)
@@ -416,6 +418,7 @@ namespace EvoDNA.Systems
             // 1. Khôi phục nguồn điện & toàn bộ Cửa về đúng trạng thái đóng/mở/khóa lúc lưu Checkpoint
             DoorController.SetElectricPowerUnlocked(savedElectricPowerUnlocked);
             DoorController.SetServerRoomLockdownLifted(savedServerLockdownLifted);
+            DoorController.SetSubjectZeroDefeated(savedSubjectZeroDefeated);
             for (int i = 0; i < doorSnapshots.Count; i++)
             {
                 DoorStateSnapshot snap = doorSnapshots[i];

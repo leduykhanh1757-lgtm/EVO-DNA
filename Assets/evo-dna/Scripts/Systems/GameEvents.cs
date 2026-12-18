@@ -22,6 +22,8 @@ namespace EvoDNA.Systems
         public static event Action OnPlayerDied;
         public static event Action OnPlayerRespawned;
         public static event Action<string, string> OnDocumentCollected;
+        // Sprint 4: Hoàn thành Tầng 2 (kích hoạt Thẻ Từ Cao Cấp, trước khi lưu CP6)
+        public static event Action OnFloor2Completed;
 
         public static void RaiseNoiseEmitted(Vector3 position, float radius)
         {
@@ -71,6 +73,11 @@ namespace EvoDNA.Systems
         public static void RaiseDocumentCollected(string docId, string title)
         {
             OnDocumentCollected?.Invoke(docId, title);
+        }
+
+        public static void RaiseFloor2Completed()
+        {
+            OnFloor2Completed?.Invoke();
         }
     }
 }

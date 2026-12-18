@@ -71,6 +71,8 @@ namespace EvoDNA.Audio
         private AudioSource uvHumSource;
         private AudioSource alarm3DSource;
         private AudioSource generator3DSource;
+        // Âm lượng tiếng máy phát điện (trước đây 0.45 - quá to khi đứng trong Phòng máy phát)
+        private const float GeneratorLoopVolume = 0.2f;
         private AudioSource elevatorMoveSource;
         private float alarmRemainingTimer;
 
@@ -237,7 +239,7 @@ namespace EvoDNA.Audio
 
             dragLoopSource = CreateChildSource("Loop_HeavyDrag3D", loop: true, spatial: true, minDist: 1.5f, maxDist: 16f);
             alarm3DSource = CreateChildSource("Loop_KeypadAlarm3D", loop: true, spatial: true, minDist: 2.5f, maxDist: 24f);
-            generator3DSource = CreateChildSource("Loop_Generator3D", loop: true, spatial: true, minDist: 3.0f, maxDist: 26f);
+            generator3DSource = CreateChildSource("Loop_Generator3D", loop: true, spatial: true, minDist: 2.0f, maxDist: 18f);
             elevatorMoveSource = CreateChildSource("Loop_ElevatorMove", loop: true, spatial: false);
 
             GameObject poolRoot = new GameObject("SFX_3D_Pool");
@@ -483,7 +485,7 @@ namespace EvoDNA.Audio
                 }
                 if (generator3DSource != null && generator3DSource.clip != null && generator3DSource.volume > 0.01f)
                 {
-                    generator3DSource.volume = 0.45f * sfxMul;
+                    generator3DSource.volume = GeneratorLoopVolume * sfxMul;
                     if (!generator3DSource.isPlaying) generator3DSource.UnPause();
                 }
                 if (elevatorMoveSource != null && elevatorMoveSource.clip != null && elevatorMoveSource.volume > 0.01f)
@@ -778,7 +780,7 @@ namespace EvoDNA.Audio
             {
                 generator3DSource.transform.position = worldPos;
                 if (generator3DSource.clip != library.generatorLoop) generator3DSource.clip = library.generatorLoop;
-                generator3DSource.volume = 0.45f * GameFlowManager.CurrentSfxVolume;
+                generator3DSource.volume = GeneratorLoopVolume * GameFlowManager.CurrentSfxVolume;
                 if (!generator3DSource.isPlaying) generator3DSource.Play();
             }
             else if (generator3DSource.isPlaying)

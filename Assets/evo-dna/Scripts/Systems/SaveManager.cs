@@ -56,6 +56,7 @@ namespace EvoDNA.Systems
         // World objects
         public bool electricPowerUnlocked;
         public bool serverLockdownLifted;
+        public bool subjectZeroDefeated;
         public List<DoorSaveEntry> doors = new List<DoorSaveEntry>();
         public List<MonsterSaveEntry> monsters = new List<MonsterSaveEntry>();
         public List<PropSaveEntry> props = new List<PropSaveEntry>();
@@ -345,7 +346,8 @@ namespace EvoDNA.Systems
                 savedTimestamp = DateTime.Now.ToString("dd/MM HH:mm"),
                 playTimeSeconds = sessionPlayTimeSeconds,
                 electricPowerUnlocked = DoorController.IsElectricPowerUnlocked,
-                serverLockdownLifted = DoorController.IsServerRoomLockdownLifted
+                serverLockdownLifted = DoorController.IsServerRoomLockdownLifted,
+                subjectZeroDefeated = DoorController.IsSubjectZeroDefeated
             };
 
             FirstPersonController player = FindFirstObjectByType<FirstPersonController>();
@@ -543,6 +545,7 @@ namespace EvoDNA.Systems
             // 1. Nguồn điện & Cửa
             DoorController.SetElectricPowerUnlocked(data.electricPowerUnlocked);
             DoorController.SetServerRoomLockdownLifted(data.serverLockdownLifted);
+            DoorController.SetSubjectZeroDefeated(data.subjectZeroDefeated);
             Dictionary<string, DoorSaveEntry> doorMap = new Dictionary<string, DoorSaveEntry>(data.doors.Count);
             for (int i = 0; i < data.doors.Count; i++) doorMap[data.doors[i].path] = data.doors[i];
             DoorController[] doors = FindObjectsByType<DoorController>(FindObjectsInactive.Include, FindObjectsSortMode.None);

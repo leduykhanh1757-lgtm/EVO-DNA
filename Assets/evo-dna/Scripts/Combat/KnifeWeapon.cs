@@ -236,6 +236,22 @@ namespace EvoDNA.Combat
                     return;
                 }
 
+                // Sprint 4: Đâm trúng Trùm Subject Zero (Trùm tự tính giáp / lõi và hiện thông báo)
+                SubjectZeroAI boss = hit.collider.GetComponentInParent<SubjectZeroAI>();
+                if (boss != null && !boss.IsDead)
+                {
+                    boss.ReceiveHit(stabDamage, hit.collider);
+                    AudioManager.Instance.PlayKnifeHitFlesh(hit.point);
+                    currentDurability--;
+                    RefreshWeaponHUD();
+                    if (currentDurability <= 0)
+                    {
+                        AudioManager.Instance.PlayKnifeBreak();
+                        SetEquipped(false);
+                    }
+                    return;
+                }
+
                 MonsterAI monster = hit.collider.GetComponentInParent<MonsterAI>();
                 if (monster != null && !monster.IsDead)
                 {

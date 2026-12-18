@@ -334,6 +334,16 @@ namespace EvoDNA.Combat
                     {
                         fuseBox.TriggerBreakByWeapon("Súng Lục");
                     }
+                    else if (hit.collider.GetComponentInParent<BossGasTrap>() is BossGasTrap gasTrap)
+                    {
+                        // Sprint 4: Bắn vào bình gas -> xả khí làm choáng Trùm
+                        gasTrap.TriggerByShot();
+                    }
+                    else if (hit.collider.GetComponentInParent<SubjectZeroAI>() is SubjectZeroAI boss)
+                    {
+                        // Sprint 4: Trùm tự tính giáp / lõi và hiện thông báo
+                        boss.ReceiveHit(bulletDamage, hit.collider);
+                    }
                     else
                     {
                         MonsterAI monster = hit.collider.GetComponentInParent<MonsterAI>();

@@ -290,6 +290,9 @@ namespace EvoDNA.Interaction
                 AudioManager.Instance.PlayIntercomChime();
             }
 
+            // Sprint 4: Xong Tầng 2 -> bật Trùm (trước khi lưu CP6 để Checkpoint ghi nhận Trùm)
+            GameEvents.RaiseFloor2Completed();
+
             QuestManager.Instance.OnMasterKeycardActivated();
 
             if (player != null)

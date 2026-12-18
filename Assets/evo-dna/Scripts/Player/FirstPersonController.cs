@@ -74,6 +74,12 @@ namespace EvoDNA.Player
         private float dashSpeedMultiplier = 1f;
         private float dashBoostEndTime;
 
+        // Sprint 4: Đẩy lùi (đòn vồ Trùm) & Ngã (cú húc Trùm)
+        private Vector3 knockbackVelocity;
+        private float knockbackRemaining;
+        private float knockdownEndTime;
+        public bool IsKnockedDown => Time.time < knockdownEndTime;
+
         // Head-bob & Camera Shake
         private float bobTimer;
         private float baseCamEyeY;
@@ -168,6 +174,15 @@ namespace EvoDNA.Player
             if (isMovementLocked || isAbsorbingLock || isElevatorLocked)
             {
                 HandleLook();
+                UpdateCameraEffects(false, 1f);
+                return;
+            }
+
+            // Sprint 4: Đang bị đẩy lùi / ngã -> không điều khiển di chuyển, vẫn nhìn được
+            if (knockbackRemaining > 0f || IsKnockedDown)
+            {
+                HandleLook();
+                UpdateKnockback();
                 UpdateCameraEffects(false, 1f);
                 return;
             }
@@ -430,6 +445,46 @@ namespace EvoDNA.Player
             dashBoostEndTime = Time.time + burstDuration + postBoostDuration;
         }
 
+        /// <summary>Sprint 4: Đẩy người chơi lùi một đoạn (vd. đòn vồ của Trùm: 2m).</summary>
+        public void ApplyKnockback(Vector3 worldDirection, float distance, float duration = 0.25f)
+        {
+            worldDirection.y = 0f;
+            if (worldDirection.sqrMagnitude < 0.0001f || distance <= 0f) return;
+            float d = Mathf.Max(0.05f, duration);
+            knockbackVelocity = worldDirection.normalized * (distance / d);
+            knockbackRemaining = d;
+            isDashBursting = false;
+            IsSprinting = false;
+        }
+
+        /// <summary>Sprint 4: Làm người chơi ngã, không di chuyển được trong một khoảng thời gian (vd. cú húc của Trùm: 1.5s).</summary>
+        public void ApplyKnockdown(float duration)
+        {
+            if (duration <= 0f) return;
+            knockdownEndTime = Mathf.Max(knockdownEndTime, Time.time + duration);
+            isDashBursting = false;
+            IsSprinting = false;
+        }
+
+        private void UpdateKnockback()
+        {
+            if (controller == null || !controller.enabled) return;
+
+            Vector3 move = Vector3.zero;
+            if (knockbackRemaining > 0f)
+            {
+                float step = Mathf.Min(Time.deltaTime, knockbackRemaining);
+                knockbackRemaining -= Time.deltaTime;
+                move += knockbackVelocity * step;
+            }
+
+            float scaleFactor = Mathf.Max(1f, transform.localScale.y);
+            if (controller.isGrounded && velocity.y < 0f) velocity.y = -2f * scaleFactor;
+            velocity.y += (gravity * scaleFactor) * Time.deltaTime;
+            move += velocity * Time.deltaTime;
+            controller.Move(move);
+        }
+
         public void SetDraggingHeavyProp(bool dragging)
         {
             isDraggingHeavyProp = dragging;
@@ -479,6 +534,9 @@ namespace EvoDNA.Player
             dashBurstRemaining = 0f;
             dashSpeedMultiplier = 1f;
             dashBoostEndTime = 0f;
+            knockbackRemaining = 0f;
+            knockbackVelocity = Vector3.zero;
+            knockdownEndTime = 0f;
             isDraggingHeavyProp = false;
             isHealingLock = false;
             isAbsorbingLock = false;
