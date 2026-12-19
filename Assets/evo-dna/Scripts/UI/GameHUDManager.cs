@@ -315,6 +315,7 @@ namespace EvoDNA.UI
         private GameObject sceneGameplayHudCanvas;
         // Game Over được thiết kế trực tiếp trong Scene; không dựng popup Game Over bằng code.
         private GameObject sceneGameOverCanvas;
+        private GameObject sceneEndingCanvas;
         private GameObject pauseMenuRoot;
         private GameObject newGameConfirmPopupRoot;
         private GameObject resetSettingsConfirmPopupRoot;
@@ -2180,6 +2181,7 @@ namespace EvoDNA.UI
             BindSceneInventoryPanel();
             // Bind trước khi gom HUD để GameOverCanvas không bị đưa vào GameplayHUD_Root.
             BindSceneGameOverCanvas();
+            BindSceneEndingCanvas();
             BindSceneDocumentViewer();
             BindSceneConfirmDialog();
             BuildHelpPopup();
@@ -2238,6 +2240,7 @@ namespace EvoDNA.UI
                 if (child == gameplayHudRoot.transform) continue;
                 if (sceneSettingsCanvas != null && child.gameObject == sceneSettingsCanvas) continue;
                 if (sceneGameOverCanvas != null && child.gameObject == sceneGameOverCanvas) continue;
+                if (sceneEndingCanvas != null && child.gameObject == sceneEndingCanvas) continue;
                 if (sceneSaveSlotsCanvasObj != null && child.gameObject == sceneSaveSlotsCanvasObj) continue;
                 if (child.GetComponent<EventSystem>() != null) continue;
                 child.SetParent(gameplayHudRoot.transform, false);
@@ -4506,6 +4509,60 @@ namespace EvoDNA.UI
             {
                 Debug.LogError("[GameHUDManager] Không tìm thấy Button component trên MainMenuButton.", this);
             }
+        }
+
+        /// <summary>
+        /// Bind hai nút của EndingCanvas được thiết kế thủ công trong Scene.
+        /// Chơi lại quay về Main Menu; Thoát đóng ứng dụng.
+        /// </summary>
+        private void BindSceneEndingCanvas()
+        {
+            Transform canvasTransform = FindSceneTransformByName("EndingCanvas");
+            if (canvasTransform == null)
+            {
+                // EndingCanvas có thể chưa được tạo trong Scene.
+                return;
+            }
+
+            sceneEndingCanvas = canvasTransform.gameObject;
+            sceneEndingCanvas.SetActive(false);
+
+            Transform retryTransform = FindChildRecursive(canvasTransform, "RetryButton");
+            Transform exitTransform = FindChildRecursive(canvasTransform, "ExitButton");
+
+            Button retryButton = retryTransform != null ? retryTransform.GetComponent<Button>() : null;
+            Button exitButton = exitTransform != null ? exitTransform.GetComponent<Button>() : null;
+
+            if (retryButton != null)
+            {
+                retryButton.onClick.RemoveListener(HandleEndingReturnToMainMenuClicked);
+                retryButton.onClick.AddListener(HandleEndingReturnToMainMenuClicked);
+            }
+            else
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy Button component trên EndingCanvas/RetryButton.", this);
+            }
+
+            if (exitButton != null)
+            {
+                exitButton.onClick.RemoveListener(HandleEndingQuitClicked);
+                exitButton.onClick.AddListener(HandleEndingQuitClicked);
+            }
+            else
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy Button component trên EndingCanvas/ExitButton.", this);
+            }
+        }
+
+        private void HandleEndingReturnToMainMenuClicked()
+        {
+            if (GameFlowManager.Instance != null)
+                GameFlowManager.Instance.ReturnToMainMenu();
+        }
+
+        private void HandleEndingQuitClicked()
+        {
+            QuitGame();
         }
 
         private void HandleGameOverRetryClicked()
