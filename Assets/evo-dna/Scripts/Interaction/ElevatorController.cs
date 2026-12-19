@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.AI;
 using EvoDNA.Audio;
 using EvoDNA.Player;
+using EvoDNA.Systems;
 using EvoDNA.UI;
 
 namespace EvoDNA.Interaction
@@ -81,11 +82,31 @@ namespace EvoDNA.Interaction
             {
                 ActiveElevators.Add(this);
             }
+            GameEvents.OnPlayerRespawned += HandlePlayerRespawned;
         }
 
         private void OnDisable()
         {
             ActiveElevators.Remove(this);
+            GameEvents.OnPlayerRespawned -= HandlePlayerRespawned;
+        }
+
+        // Hồi sinh tại checkpoint thang máy trong lúc cửa đang đóng -> tự mở cửa để người chơi không bị kẹt trong cabin
+        private void HandlePlayerRespawned()
+        {
+            if (!isActiveAndEnabled) return;
+            StartCoroutine(OpenDoorsAfterRespawnRoutine());
+        }
+
+        private IEnumerator OpenDoorsAfterRespawnRoutine()
+        {
+            yield return null;
+            EnsureCachedPlayer();
+            if (cachedPlayerController == null || !HasPower || isOpen || isMoving) yield break;
+            if (ElevatorManager.IsAnyElevatorTravelling) yield break;
+            if (!IsPointInsideCabin(cachedPlayerController.transform.position)) yield break;
+
+            OpenDoors();
         }
 
         /// <summary>
@@ -233,6 +254,8 @@ namespace EvoDNA.Interaction
         {
             leftDoorColliders = leftDoor.GetComponentsInChildren<Collider>(true);
             rightDoorColliders = rightDoor.GetComponentsInChildren<Collider>(true);
+            AttachDoorInteractProxies(leftDoorColliders);
+            AttachDoorInteractProxies(rightDoorColliders);
 
             Vector3 flatDir = rightOpenPosition - leftOpenPosition;
             flatDir.y = 0f;
@@ -326,6 +349,21 @@ namespace EvoDNA.Interaction
             return Mathf.Abs(extents.x * axis.x) +
                    Mathf.Abs(extents.y * axis.y) +
                    Mathf.Abs(extents.z * axis.z);
+        }
+
+        // Cho phép nhìn thẳng vào cánh cửa (cả trong cabin lẫn ngoài hành lang) và bấm [E] để mở cửa
+        private void AttachDoorInteractProxies(Collider[] colliders)
+        {
+            if (colliders == null) return;
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                Collider col = colliders[i];
+                if (col == null || col.isTrigger) continue;
+                if (col.GetComponentInParent<IInteractable>() != null) continue;
+
+                ElevatorDoorInteract proxy = col.gameObject.AddComponent<ElevatorDoorInteract>();
+                proxy.Bind(this);
+            }
         }
 
         private void EnsureCachedPlayer()

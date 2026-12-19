@@ -61,6 +61,7 @@ namespace EvoDNA.Audio
         private float chaseHoldTimer;
         private bool isSafeRoomActive;
         private bool isBossFightActive;
+        private float bossTensionVolume;
         private bool isCutsceneAudioMuted;
 
         // 2D SFX & Continuous Loop channels
@@ -300,6 +301,15 @@ namespace EvoDNA.Audio
             isBossFightActive = inBossFight;
         }
 
+        /// <summary>
+        /// Nhạc căng thẳng nhỏ trong lúc Trùm đã thức nhưng chưa gặp người chơi (0 = tắt).
+        /// Tự nhường cho nhạc rượt đuổi và nhạc đánh Trùm.
+        /// </summary>
+        public void SetBossTension(float volume)
+        {
+            bossTensionVolume = Mathf.Clamp01(volume);
+        }
+
         public void SetCutsceneAudioMuted(bool muted)
         {
             isCutsceneAudioMuted = muted;
@@ -310,6 +320,7 @@ namespace EvoDNA.Audio
             GameFlowState state = GameFlowManager.CurrentState;
             AudioClip desiredClip = null;
             float desiredVol = 0.30f;
+            bool isTensionOnly = false;
 
             if (isCutsceneAudioMuted)
             {
@@ -350,6 +361,12 @@ namespace EvoDNA.Audio
                 {
                     desiredClip = library.bgmChaseTense;
                     desiredVol = 0.42f;
+                }
+                else if (bossTensionVolume > 0f && library.bgmChaseTense != null)
+                {
+                    desiredClip = library.bgmChaseTense;
+                    desiredVol = bossTensionVolume;
+                    isTensionOnly = true;
                 }
                 else if (isSafeRoomActive && library.bgmSafeRoomCalm != null)
                 {
@@ -409,6 +426,7 @@ namespace EvoDNA.Audio
             AudioSource activeSrc = usingChannelA ? bgmSourceA : bgmSourceB;
             AudioSource fadingSrc = usingChannelA ? bgmSourceB : bgmSourceA;
             float fadeRate = (desiredClip == library.bgmChaseTense) ? 0.65f : 0.35f;
+            if (isTensionOnly) fadeRate = 0.06f; // len lỏi vào / hạ xuống thật chậm
 
             if (activeSrc != null)
             {

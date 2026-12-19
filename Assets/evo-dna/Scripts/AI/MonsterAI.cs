@@ -42,6 +42,8 @@ namespace EvoDNA.AI
 
         [Header("Monster Classification (GDD)")]
         [SerializeField] private MonsterVariant variant = MonsterVariant.Crawler_Floor1;
+        [Tooltip("Hạ quái này có kích hoạt sự kiện ký sinh lần đầu (SB5 + CP3) không. Tắt cho quái đệ của Trùm ở Tầng Hầm")]
+        [SerializeField] private bool triggersParasiteEvent = true;
         [SerializeField] private float maxHealth = 90f;
         [SerializeField] private float currentHealth = 90f;
 
@@ -1574,6 +1576,21 @@ namespace EvoDNA.AI
             }
         }
 
+        /// <summary>Trùm gọi đệ: chạy tới vị trí được báo (bỏ qua nếu đang choáng / chết / đang rượt đuổi sẵn).</summary>
+        public void AlertToPosition(Vector3 alertPos)
+        {
+            if (!isActiveAndEnabled || IsStunned || currentState == MonsterState.Dead ||
+                currentState == MonsterState.Chase || currentState == MonsterState.Attack)
+            {
+                return;
+            }
+            if (isPlayerHidden || IsPlayerProtectedInElevator()) return;
+
+            stateTimer = 0f;
+            currentState = MonsterState.Investigate;
+            SetAgentDestination(alertPos, forceRepath: true);
+        }
+
         private void HandlePlayerHiddenChanged(bool hidden)
         {
             isPlayerHidden = hidden;
@@ -1826,7 +1843,7 @@ namespace EvoDNA.AI
             CreateRedDnaGlow();
 
             // GDD SB5: Lần đầu hạ Kẻ Bò Trườn ở Tầng 1 tự kích hoạt sự kiện ký sinh nếu người chơi chưa có năng lực nào
-            if (variant == MonsterVariant.Crawler_Floor1 && playerTransform != null)
+            if (triggersParasiteEvent && variant == MonsterVariant.Crawler_Floor1 && playerTransform != null)
             {
                 DNAAbilitySystem dna = playerTransform.GetComponent<DNAAbilitySystem>();
                 if (dna != null && dna.TryTriggerFirstParasiteEvent())
@@ -1907,7 +1924,13 @@ namespace EvoDNA.AI
                     animator.Update(0f);
                 }
 
-                if (navAgent != null)
+                if (navAgent != null && !savedActive)
+                {
+                    // Quái đang ẩn (đệ của Trùm trước khi Trùm thức): Agent chưa nằm trên NavMesh nên chỉ đặt lại vị trí
+                    navAgent.enabled = true;
+                    transform.position = savedPos;
+                }
+                else if (navAgent != null)
                 {
                     navAgent.enabled = true;
                     if (NavMesh.SamplePosition(savedPos, out NavMeshHit navHit, 4.0f, NavMesh.AllAreas))

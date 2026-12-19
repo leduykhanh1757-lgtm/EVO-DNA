@@ -94,6 +94,8 @@ namespace EvoDNA.AI
 
         public BossState State => state;
         public bool IsDead => state == BossState.Dead;
+        /// <summary>Trùm đã phát hiện / giao chiến với người chơi (tự đặt lại khi Trùm hồi về trạng thái ban đầu).</summary>
+        public bool HasEncounteredPlayer => bossEncounterStarted;
         public bool IsPhase2 => currentHealth <= maxHealth * phase2HealthRatio;
         public bool IsCoreExposed => state == BossState.Stunned || (IsPhase2 && state != BossState.Dead);
         public float CurrentHealth => currentHealth;
@@ -241,7 +243,9 @@ namespace EvoDNA.AI
         private bool IsPlayerConcealed()
         {
             return (playerAbility != null && playerAbility.IsCloaked) ||
-                   (playerController != null && playerController.IsHidden);
+                   (playerController != null && playerController.IsHidden) ||
+                   // Người chơi trong cabin thang máy đã đóng cửa -> Trùm không thấy / không với tới được
+                   (player != null && ElevatorController.IsPlayerSafeInsideElevator(player.position));
         }
 
         private void Update()
@@ -290,6 +294,7 @@ namespace EvoDNA.AI
                 {
                     bossEncounterStarted = true;
                     Roar();
+                    ShakeOnFirstEncounter();
                     if (AudioManager.HasInstance) AudioManager.Instance.SetBossMusic(true);
                 }
                 EnterState(BossState.Chase);
@@ -536,7 +541,7 @@ namespace EvoDNA.AI
             if (!attackResolved && stateTimer >= swipeHitDelay)
             {
                 attackResolved = true;
-                if (!IsPlayerConcealed() && dist <= swipeRange * 1.2f && IsPlayerInFront(0.2f))
+                if (!IsPlayerConcealed() && dist <= swipeRange * 1.2f && IsPlayerInFront(0.2f) && HasLineOfSight())
                 {
                     DamagePlayer(swipeDamage);
                     if (playerController != null)
@@ -599,7 +604,7 @@ namespace EvoDNA.AI
             {
                 Vector3 toPlayer = player.position - transform.position;
                 toPlayer.y = 0f;
-                if (toPlayer.magnitude <= 1.9f)
+                if (toPlayer.magnitude <= 1.9f && HasLineOfSight())
                 {
                     attackResolved = true;
                     DamagePlayer(chargeDamage);
@@ -668,7 +673,7 @@ namespace EvoDNA.AI
                 attackResolved = true;
                 if (animator != null) animator.SetTrigger(SwipeAttackHash);
                 if (AudioManager.HasInstance) AudioManager.Instance.PlayMonsterAttack(transform.position);
-                if (!IsPlayerConcealed() && dist <= finisherRange && IsPlayerInFront(0.3f) && playerHealth != null)
+                if (!IsPlayerConcealed() && dist <= finisherRange && IsPlayerInFront(0.3f) && HasLineOfSight() && playerHealth != null)
                 {
                     playerHealth.TakeDamage(9999f, ignoreInvulnerability: true);
                 }
@@ -770,6 +775,7 @@ namespace EvoDNA.AI
                     hasLastKnownPlayerPos = true;
                 }
                 Roar();
+                ShakeOnFirstEncounter();
                 if (AudioManager.HasInstance) AudioManager.Instance.SetBossMusic(true);
                 EnterState(BossState.Chase);
             }
@@ -891,6 +897,12 @@ namespace EvoDNA.AI
         private void DamagePlayer(float amount)
         {
             if (playerHealth != null) playerHealth.TakeDamage(amount);
+        }
+
+        // Cao trào lúc chạm mặt lần đầu: rung mạnh cùng tiếng gầm
+        private void ShakeOnFirstEncounter()
+        {
+            if (playerController != null) playerController.TriggerCameraShake(1.6f, 0.4f);
         }
 
         private void Roar()

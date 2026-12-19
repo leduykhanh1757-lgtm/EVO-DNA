@@ -602,14 +602,28 @@ namespace EvoDNA.Interaction
             {
                 runtimeTriggerZoneObj.SetActive(false);
             }
+            // Khi đổi/tải lại Scene, HUD có thể đã bị hủy trước cửa: KHÔNG gọi GameHUDManager.Instance
+            // (getter sẽ tạo GameHUD_CanvasManager mới, chiếm chỗ HUD thật của Scene mới -> HUD hỏng, bàn phím hiện ở Main Menu)
+            bool hudAlive = GameHUDManager.HasInstance;
             if (isShowingPopup)
             {
-                ClosePasscodePopup();
+                if (hudAlive)
+                {
+                    ClosePasscodePopup();
+                }
+                else
+                {
+                    isShowingPopup = false;
+                    IsPasscodePopupOpen = false;
+                }
             }
             if (ActiveTriggerDoor == this)
             {
                 ActiveTriggerDoor = null;
-                GameHUDManager.Instance.SetInteractPrompt(string.Empty);
+                if (hudAlive)
+                {
+                    GameHUDManager.Instance.SetInteractPrompt(string.Empty);
+                }
             }
         }
 
