@@ -61,6 +61,7 @@ namespace EvoDNA.Audio
         private float chaseHoldTimer;
         private bool isSafeRoomActive;
         private bool isBossFightActive;
+        private bool isCutsceneAudioMuted;
 
         // 2D SFX & Continuous Loop channels
         private AudioSource sfx2DSource;
@@ -299,13 +300,24 @@ namespace EvoDNA.Audio
             isBossFightActive = inBossFight;
         }
 
+        public void SetCutsceneAudioMuted(bool muted)
+        {
+            isCutsceneAudioMuted = muted;
+        }
+
         private void UpdateDynamicMusic(float dt)
         {
             GameFlowState state = GameFlowManager.CurrentState;
             AudioClip desiredClip = null;
             float desiredVol = 0.30f;
 
-            if (state == GameFlowState.MainMenu || (state == GameFlowState.Settings && !GameFlowManager.HasStartedSession))
+            if (isCutsceneAudioMuted)
+            {
+                desiredClip = null;
+                desiredVol = 0f;
+                chaseHoldTimer = 0f;
+            }
+            else if (state == GameFlowState.MainMenu || (state == GameFlowState.Settings && !GameFlowManager.HasStartedSession))
             {
                 desiredClip = library.bgmMainMenu != null ? library.bgmMainMenu : library.ambLabDarkHum;
                 desiredVol = 0.36f;
@@ -419,7 +431,8 @@ namespace EvoDNA.Audio
 
             if (fadingSrc != null && fadingSrc.isPlaying)
             {
-                fadingSrc.volume = Mathf.MoveTowards(fadingSrc.volume, 0f, dt * 0.45f);
+                float fadeOutSpeed = isCutsceneAudioMuted ? 1.8f : 0.45f;
+                fadingSrc.volume = Mathf.MoveTowards(fadingSrc.volume, 0f, dt * fadeOutSpeed);
                 if (fadingSrc.volume <= 0.002f)
                 {
                     fadingSrc.Stop();

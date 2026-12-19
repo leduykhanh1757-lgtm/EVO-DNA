@@ -96,12 +96,28 @@ namespace EvoDNA.Player
         private bool isAbsorbingLock;
         private bool wasGroundedLastFrame = true;
 
+        // Lưới an toàn chống rơi ngoài map / khe hở cầu thang (Zero-GC)
+        private const float VoidFallMinDropNoGround = 7.5f;
+        private const float VoidFallMaxDuration = 2.2f;
+        private const float VoidFallFallbackDrop = 10.0f;
+        private const float SafeSampleInterval = 0.30f;
+        private const float SafeSampleMinMoveSqr = 0.36f;
+        private readonly RaycastHit[] fallSafetyHits = new RaycastHit[8];
+        private Vector3 lastSafeGroundedPos;
+        private Vector3 prevSafeGroundedPos;
+        private bool hasPrevSafePos;
+        private float nextSafeSampleTime;
+        private float continuousFallTime;
+        private float fallStartY;
+        private float lastVoidRecoveryTime = -10f;
+
         public bool IsHidden => isHidden;
         public bool IsElevatorLocked => isElevatorLocked;
         public bool IsCrouching { get; private set; }
         public bool IsSprinting { get; private set; }
         public bool IsDraggingHeavyProp => isDraggingHeavyProp;
         public bool IsDashInvulnerable => isDashBursting;
+        public bool IsDashActive => isDashBursting || (dashBoostEndTime > 0f && Time.time <= dashBoostEndTime);
         public float CurrentStamina => currentStamina;
         public float MaxStamina => maxStamina;
         public float MouseSensitivity => mouseSensitivity;
@@ -156,6 +172,7 @@ namespace EvoDNA.Player
 
         private void Start()
         {
+            ResetFallSafetyToCurrentPosition();
             GameEvents.RaisePlayerStaminaChanged(currentStamina, maxStamina);
         }
 
@@ -173,6 +190,8 @@ namespace EvoDNA.Player
 
             if (isMovementLocked || isAbsorbingLock || isElevatorLocked)
             {
+                continuousFallTime = 0f;
+                fallStartY = transform.position.y;
                 HandleLook();
                 UpdateCameraEffects(false, 1f);
                 return;
@@ -184,11 +203,13 @@ namespace EvoDNA.Player
                 HandleLook();
                 UpdateKnockback();
                 UpdateCameraEffects(false, 1f);
+                UpdateFallSafetyNet();
                 return;
             }
 
             HandleLook();
             HandleMovement();
+            UpdateFallSafetyNet();
         }
 
         private void HandleLook()
@@ -552,6 +573,7 @@ namespace EvoDNA.Player
 
             SetHiddenState(false, false);
             ResetStaminaFull();
+            ResetFallSafetyToCurrentPosition();
         }
 
         // Khóa hoặc mở khóa di chuyển trong thang máy.
@@ -586,6 +608,131 @@ namespace EvoDNA.Player
             velocity = Vector3.zero;
             wasGroundedLastFrame = true;
             controller.enabled = wasEnabled;
+            ResetFallSafetyToCurrentPosition();
+        }
+
+        private void ResetFallSafetyToCurrentPosition()
+        {
+            lastSafeGroundedPos = transform.position;
+            prevSafeGroundedPos = transform.position;
+            hasPrevSafePos = false;
+            continuousFallTime = 0f;
+            fallStartY = transform.position.y;
+            nextSafeSampleTime = Time.time + SafeSampleInterval;
+        }
+
+        private void UpdateFallSafetyNet()
+        {
+            if (controller == null || !controller.enabled || isHidden || isElevatorLocked)
+            {
+                continuousFallTime = 0f;
+                fallStartY = transform.position.y;
+                return;
+            }
+
+            if (controller.isGrounded)
+            {
+                continuousFallTime = 0f;
+                fallStartY = transform.position.y;
+
+                if (Time.time >= nextSafeSampleTime && HasSolidWalkableGroundBelow(1.3f, out _))
+                {
+                    nextSafeSampleTime = Time.time + SafeSampleInterval;
+                    Vector3 cur = transform.position;
+                    if ((cur - lastSafeGroundedPos).sqrMagnitude >= SafeSampleMinMoveSqr)
+                    {
+                        prevSafeGroundedPos = lastSafeGroundedPos;
+                        hasPrevSafePos = true;
+                        lastSafeGroundedPos = cur;
+                    }
+                }
+                return;
+            }
+
+            // Đang lơ lửng / rơi xuống
+            if (velocity.y < -0.5f)
+            {
+                if (continuousFallTime <= 0f)
+                {
+                    fallStartY = transform.position.y;
+                }
+                continuousFallTime += Time.deltaTime;
+            }
+
+            float dropDistance = fallStartY - transform.position.y;
+            bool fellIntoVoid = dropDistance >= VoidFallMinDropNoGround && !HasAnyFloorBelow(18f);
+            bool fellTooLong = continuousFallTime >= VoidFallMaxDuration && dropDistance >= VoidFallFallbackDrop;
+
+            if ((fellIntoVoid || fellTooLong) && Time.time - lastVoidRecoveryTime > 1.0f)
+            {
+                RecoverFromVoidFall();
+            }
+        }
+
+        private bool HasSolidWalkableGroundBelow(float maxDist, out Vector3 hitPoint)
+        {
+            hitPoint = transform.position;
+            Vector3 origin = transform.position + Vector3.up * 0.45f;
+            int hitCount = Physics.RaycastNonAlloc(origin, Vector3.down, fallSafetyHits, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            float nearest = float.MaxValue;
+            bool found = false;
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit h = fallSafetyHits[i];
+                if (h.collider == null || h.transform == transform || h.transform.IsChildOf(transform)) continue;
+                if (h.normal.y < 0.7f) continue;
+                if (h.distance < nearest)
+                {
+                    nearest = h.distance;
+                    hitPoint = h.point;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private bool HasAnyFloorBelow(float maxDist)
+        {
+            Vector3 origin = transform.position + Vector3.up * 0.35f;
+            int hitCount = Physics.RaycastNonAlloc(origin, Vector3.down, fallSafetyHits, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit h = fallSafetyHits[i];
+                if (h.collider == null || h.transform == transform || h.transform.IsChildOf(transform)) continue;
+                if (h.normal.y >= 0.5f) return true;
+            }
+            return false;
+        }
+
+        private void RecoverFromVoidFall()
+        {
+            lastVoidRecoveryTime = Time.time;
+            Vector3 safePos = hasPrevSafePos ? prevSafeGroundedPos : lastSafeGroundedPos;
+            Vector3 targetPos = safePos + Vector3.up * 0.15f;
+
+            bool wasEnabled = controller.enabled;
+            controller.enabled = false;
+            transform.position = targetPos;
+            velocity = Vector3.zero;
+            isDashBursting = false;
+            dashBurstRemaining = 0f;
+            knockbackRemaining = 0f;
+            knockbackVelocity = Vector3.zero;
+            continuousFallTime = 0f;
+            fallStartY = targetPos.y;
+            wasGroundedLastFrame = true;
+            controller.enabled = wasEnabled;
+
+            // Đưa điểm an toàn hiện tại về đúng vị trí vừa kéo lên
+            lastSafeGroundedPos = safePos;
+            hasPrevSafePos = false;
+
+            if (GameHUDManager.HasInstance)
+            {
+                GameHUDManager.Instance.TriggerBriefBlackFade(0.45f);
+                GameHUDManager.Instance.ShowNotification("Đã tự động đưa bạn trở lại vị trí an toàn.", 2.0f);
+            }
         }
 
         public void SetHiddenState(bool hidden, bool lockMovement)

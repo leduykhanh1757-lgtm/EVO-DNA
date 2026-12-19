@@ -151,10 +151,15 @@ namespace EvoDNA.UI
         private Component weaponText;
         private string lastWeaponValue = string.Empty;
 
+        // DNA Ability HUD được dựng sẵn trong GameplayHUD_Canvas.
         private GameObject abilityPanel;
-        private Image abilityBgImage;
-        private Text abilityTitleText;
-        private Text abilityStatusText;
+        private Image abilityIconImage;
+        private TMP_Text abilityStatusText;
+        [Header("DNA Ability HUD Sprites")]
+        [SerializeField] private Sprite dashAbilityIconSprite;
+        [SerializeField] private Sprite cloakAbilityIconSprite;
+        [SerializeField] private float dashAbilityIconScale = 1.1f;
+        [SerializeField] private float cloakAbilityIconScale = 0.9f;
 
         private GameObject batteryPanel;
         private readonly Image[] batteryBars = new Image[4];
@@ -258,9 +263,13 @@ namespace EvoDNA.UI
             return loaded;
         }
 
+        // Popup ghi đè DNA được dựng trực tiếp trong GameplayHUD_Canvas.
         private GameObject confirmDialogRoot;
-        private Text confirmTitleText;
-        private Text confirmBodyText;
+        private TMP_Text confirmTitleText;
+        private TMP_Text confirmDescriptionText;
+        private TMP_Text confirmWarningText;
+        private Button confirmYesButton;
+        private Button confirmNoButton;
         private Action onConfirmYes;
         private Action onConfirmNo;
 
@@ -269,12 +278,18 @@ namespace EvoDNA.UI
 
         // 3-Slot Save / Load Popup UI (GDD Sprint 2.1 - Main Menu Tiếp tục & Safe Room SR1/SR2)
         private GameObject saveSlotsPopupRoot;
-        private Text saveSlotsTitleText;
-        private Text saveSlotsSubtitleText;
-        private readonly Text[] saveSlotInfoTexts = new Text[3];
-        private readonly Text[] saveSlotActionBtnLabels = new Text[3];
+        private TMP_Text saveSlotsTitleText;
+        private TMP_Text saveSlotsSubtitleText;
+        private readonly TMP_Text[] saveSlotNameTexts = new TMP_Text[3];
+        private readonly TMP_Text[] saveSlotInfoTexts = new TMP_Text[3];
+        private readonly TMP_Text[] saveSlotActionBtnLabels = new TMP_Text[3];
         private readonly Button[] saveSlotActionButtons = new Button[3];
         private readonly GameObject[] saveSlotDeleteBtnObjs = new GameObject[3];
+        private readonly Image[] saveSlotBackgroundImages = new Image[3];
+        [Header("Save Slot Background Sprites")]
+        [SerializeField] private Sprite saveSlotOccupiedSprite; // Rectangle 65
+        [SerializeField] private Sprite saveSlotEmptySprite;    // Rectangle 66
+        private GameObject sceneSaveSlotsCanvasObj;
         private bool savePopupIsSavingMode;
         private string savePopupStationLabel = string.Empty;
         private GameObject sceneContinueButtonObj;
@@ -556,39 +571,53 @@ namespace EvoDNA.UI
             }
         }
 
-        public void UpdateAbilityHUD(MonsterAbilityType ability, float cooldownRemaining, float totalCooldown, bool isCloaked)
+        public void UpdateAbilityHUD(MonsterAbilityType ability, float cooldownRemaining, float totalCooldown, bool isCloaked, bool isDashActive = false, float activeRemaining = 0f)
         {
-            if (abilityPanel == null || abilityTitleText == null || abilityStatusText == null) return;
+            if (abilityPanel == null || abilityStatusText == null || abilityIconImage == null) return;
 
             if (ability == MonsterAbilityType.None)
             {
-                abilityTitleText.text = "NĂNG LỰC DNA [X]";
-                abilityStatusText.text = "Trống (Giữ Chuột Trái 2s trên xác quái)";
-                abilityStatusText.color = new Color(0.60f, 0.66f, 0.74f, 1f);
-                abilityBgImage.color = new Color(0.06f, 0.08f, 0.12f, 0.78f);
+                abilityIconImage.gameObject.SetActive(false);
+                abilityStatusText.gameObject.SetActive(false);
                 return;
             }
 
-            string abName = ability == MonsterAbilityType.CrawlerDash ? "LƯỚT NHANH [X]" : "TÀNG HÌNH [X]";
-            abilityTitleText.text = abName;
+            abilityIconImage.gameObject.SetActive(true);
+            abilityStatusText.gameObject.SetActive(true);
+
+            bool isDash = ability == MonsterAbilityType.CrawlerDash;
+            Sprite targetSprite = isDash ? dashAbilityIconSprite : cloakAbilityIconSprite;
+            if (targetSprite != null && abilityIconImage.sprite != targetSprite)
+                abilityIconImage.sprite = targetSprite;
+
+            float iconScale = isDash ? dashAbilityIconScale : cloakAbilityIconScale;
+            abilityIconImage.rectTransform.localScale = Vector3.one * iconScale;
+
+            bool isOnCooldown = !isCloaked && cooldownRemaining > 0.05f;
+            Color iconColor = abilityIconImage.color;
+            byte targetAlpha = (byte)((isCloaked || isDashActive) ? 170 : (isOnCooldown ? 135 : 255));
+            if (Mathf.RoundToInt(iconColor.a * 255f) != targetAlpha)
+            {
+                iconColor.a = targetAlpha / 255f;
+                abilityIconImage.color = iconColor;
+            }
 
             if (isCloaked)
             {
-                abilityStatusText.text = "ĐANG TÀNG HÌNH";
+                abilityStatusText.text = activeRemaining > 0.05f
+                    ? $"TÀNG HÌNH: {Mathf.CeilToInt(activeRemaining)}s"
+                    : "ĐANG TÀNG HÌNH";
                 abilityStatusText.color = new Color(0.55f, 0.92f, 1.0f, 1f);
-                abilityBgImage.color = new Color(0.10f, 0.24f, 0.34f, 0.92f);
             }
-            else if (cooldownRemaining > 0.05f)
+            else if (isOnCooldown)
             {
                 abilityStatusText.text = $"HỒI CHIÊU: {Mathf.CeilToInt(cooldownRemaining)}s";
                 abilityStatusText.color = new Color(0.75f, 0.75f, 0.78f, 1f);
-                abilityBgImage.color = new Color(0.14f, 0.14f, 0.16f, 0.84f);
             }
             else
             {
-                abilityStatusText.text = "SẴN SÀNG";
-                abilityStatusText.color = new Color(0.38f, 0.98f, 0.56f, 1f);
-                abilityBgImage.color = new Color(0.08f, 0.20f, 0.16f, 0.90f);
+                abilityStatusText.text = "SẴN SÀNG (X)";
+                abilityStatusText.color = new Color32(49, 255, 248, 255);
             }
         }
 
@@ -933,6 +962,12 @@ namespace EvoDNA.UI
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
             }
+            else if (state == GameFlowState.Cutscene)
+            {
+                if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
         }
 
         private void SyncMainMenuVideoPlayback(bool shouldPlay)
@@ -941,7 +976,7 @@ namespace EvoDNA.UI
             for (int i = 0; i < players.Length; i++)
             {
                 VideoPlayer vp = players[i];
-                if (vp == null) continue;
+                if (vp == null || IntroCutsceneController.IsCutsceneVideoPlayer(vp)) continue;
                 vp.timeUpdateMode = VideoTimeUpdateMode.UnscaledGameTime;
                 vp.isLooping = true;
                 if (shouldPlay)
@@ -1138,10 +1173,23 @@ namespace EvoDNA.UI
 
         public void OpenConfirmDialog(string title, string body, Action onConfirm, Action onCancel)
         {
-            if (confirmDialogRoot == null) return;
+            if (confirmDialogRoot == null || confirmTitleText == null ||
+                confirmDescriptionText == null || confirmWarningText == null ||
+                confirmYesButton == null || confirmNoButton == null)
+            {
+                Debug.LogError("[GameHUDManager] AbilityOverwrite chưa được bind đầy đủ trong Scene.", this);
+                return;
+            }
+
             HideSubPopupsOnly();
             confirmTitleText.text = title;
-            confirmBodyText.text = body;
+
+            // DNAAbilitySystem truyền nội dung theo hai dòng: mô tả ghi đè và cảnh báo.
+            string[] lines = (body ?? string.Empty).Split(new[] { '\n' }, 2);
+            confirmDescriptionText.text = lines.Length > 0 ? lines[0] : string.Empty;
+            string warning = lines.Length > 1 ? lines[1].Trim() : string.Empty;
+            confirmWarningText.text = warning.Trim('(', ')', ' ');
+
             onConfirmYes = onConfirm;
             onConfirmNo = onCancel;
             confirmDialogRoot.transform.SetAsLastSibling();
@@ -1205,10 +1253,12 @@ namespace EvoDNA.UI
 
             savePopupIsSavingMode = isSavingMode;
             savePopupStationLabel = string.IsNullOrWhiteSpace(stationLabel) ? "Safe Room" : stationLabel;
-            saveSlotsTitleText.text = isSavingMode ? "LƯU TIẾN TRÌNH (3 KHE LƯU)" : "TẢI TIẾN TRÌNH — TIẾP TỤC";
-            saveSlotsSubtitleText.text = isSavingMode
-                ? $"Chọn khe lưu để ghi lại toàn bộ tiến trình tại {savePopupStationLabel}"
-                : "Chọn khe lưu bạn muốn tiếp tục chơi (tự động khôi phục cửa, quái & vật phẩm)";
+            if (saveSlotsTitleText != null)
+                saveSlotsTitleText.text = isSavingMode ? "LƯU TIẾN TRÌNH" : "TẢI TIẾN TRÌNH - TIẾP TỤC";
+            if (saveSlotsSubtitleText != null)
+                saveSlotsSubtitleText.text = isSavingMode
+                    ? $"Chọn khe lưu để ghi lại toàn bộ tiến trình tại {savePopupStationLabel}"
+                    : "Chọn khe lưu bạn muốn tiếp tục chơi (tự động khôi phục cửa, quái & vật phẩm)";
 
             RefreshSaveSlotsPopup();
             saveSlotsPopupRoot.transform.SetAsLastSibling();
@@ -1231,32 +1281,42 @@ namespace EvoDNA.UI
             {
                 int slotNum = i + 1;
                 SaveSlotSummary summary = SaveManager.Instance.GetSlotSummary(slotNum);
+                if (saveSlotNameTexts[i] != null)
+                {
+                    saveSlotNameTexts[i].text = summary.exists
+                        ? $"KHE {slotNum} - {summary.checkpointLabel}"
+                        : $"KHE {slotNum} - [trống]";
+                    SetTextAlpha(saveSlotNameTexts[i], summary.exists ? 1f : 0.25f);
+                }
+
                 if (saveSlotInfoTexts[i] != null)
                 {
-                    if (summary.exists)
-                    {
-                        saveSlotInfoTexts[i].text =
-                            $"KHE {slotNum}  —  {summary.checkpointLabel}\n" +
-                            $"Lưu lúc: {summary.savedTimestamp}   |   Thời gian chơi: {SaveManager.FormatPlayTime(summary.playTimeSeconds)}";
-                        saveSlotInfoTexts[i].color = new Color(0.92f, 0.97f, 1f, 1f);
-                    }
-                    else
-                    {
-                        saveSlotInfoTexts[i].text = $"KHE {slotNum}  —  [ TRỐNG ]\nChưa có dữ liệu lưu trữ";
-                        saveSlotInfoTexts[i].color = new Color(0.56f, 0.64f, 0.72f, 1f);
-                    }
+                    saveSlotInfoTexts[i].text = summary.exists
+                        ? $"Lưu lúc: {summary.savedTimestamp}  |  Thời gian chơi: {SaveManager.FormatPlayTime(summary.playTimeSeconds)}"
+                        : "Chưa có dữ liệu lưu trữ";
+                    SetTextAlpha(saveSlotInfoTexts[i], summary.exists ? 1f : 0.25f);
+                }
+
+                // Rectangle 65: khe có dữ liệu. Rectangle 66: khe trống.
+                if (saveSlotBackgroundImages[i] != null)
+                {
+                    Sprite targetSprite = summary.exists ? saveSlotOccupiedSprite : saveSlotEmptySprite;
+                    if (targetSprite != null)
+                        saveSlotBackgroundImages[i].sprite = targetSprite;
                 }
 
                 if (saveSlotActionBtnLabels[i] != null)
                 {
                     saveSlotActionBtnLabels[i].text = savePopupIsSavingMode
-                        ? (summary.exists ? "GHI ĐÈ" : "LƯU MỚI")
+                        ? (summary.exists ? "GHI ĐÈ" : "LƯU")
                         : "TẢI";
                 }
 
                 if (saveSlotActionButtons[i] != null)
                 {
-                    saveSlotActionButtons[i].interactable = savePopupIsSavingMode || summary.exists;
+                    // Giữ nút TẢI cùng màu xanh kể cả ở khe trống.
+                    // Hàm HandleSaveSlotAction đã chặn thao tác tải nếu slot chưa có dữ liệu.
+                    saveSlotActionButtons[i].interactable = true;
                 }
 
                 if (saveSlotDeleteBtnObjs[i] != null)
@@ -2048,7 +2108,7 @@ namespace EvoDNA.UI
             // Bind trước khi gom HUD để GameOverCanvas không bị đưa vào GameplayHUD_Root.
             BindSceneGameOverCanvas();
             BindSceneDocumentViewer();
-            BuildConfirmDialogPopup();
+            BindSceneConfirmDialog();
             BuildHelpPopup();
             BuildPasscodePopup();
             BuildCctvOverlay();
@@ -2063,7 +2123,7 @@ namespace EvoDNA.UI
             settingsRoot = null;
             if (sceneGameOverCanvas == null)
                 BuildGameOverScreen();
-            BuildSaveSlotsPopup();
+            BindSceneSaveSlotsCanvas();
 
             // 12. Lớp Fade đen ngắn cho sự kiện cốt truyện SB5
             GameObject fadeObj = new GameObject("BlackFadeOverlay", typeof(RectTransform), typeof(Image));
@@ -2083,6 +2143,13 @@ namespace EvoDNA.UI
         {
             if (gameplayHudRoot != null) return;
 
+            // SaveSlotsCanvas phục vụ cả Main Menu lẫn Safe Room, không được gom vào GameplayHUD_Root.
+            if (sceneSaveSlotsCanvasObj == null)
+            {
+                Transform saveCanvas = FindChildRecursive(transform, "SaveSlotsCanvas");
+                if (saveCanvas != null) sceneSaveSlotsCanvasObj = saveCanvas.gameObject;
+            }
+
             gameplayHudRoot = new GameObject("GameplayHUD_Root", typeof(RectTransform));
             gameplayHudRoot.transform.SetParent(transform, false);
             RectTransform rootRect = gameplayHudRoot.GetComponent<RectTransform>();
@@ -2098,6 +2165,7 @@ namespace EvoDNA.UI
                 if (child == gameplayHudRoot.transform) continue;
                 if (sceneSettingsCanvas != null && child.gameObject == sceneSettingsCanvas) continue;
                 if (sceneGameOverCanvas != null && child.gameObject == sceneGameOverCanvas) continue;
+                if (sceneSaveSlotsCanvasObj != null && child.gameObject == sceneSaveSlotsCanvasObj) continue;
                 if (child.GetComponent<EventSystem>() != null) continue;
                 child.SetParent(gameplayHudRoot.transform, false);
             }
@@ -2720,23 +2788,35 @@ namespace EvoDNA.UI
 
         private void BuildAbilityAndWeaponHUD()
         {
-            // Ô năng lực DNA góc dưới phải (GDD Bảng 5.1)
-            abilityPanel = CreatePanel("DNAAbilityHUD", transform, new Vector2(1f, 0f), new Vector2(-180f, 48f), new Vector2(320f, 64f), new Color(0.06f, 0.08f, 0.12f, 0.84f));
-            abilityBgImage = abilityPanel.GetComponent<Image>();
-            abilityBgImage.raycastTarget = false;
+            // Bind HUD năng lực được dựng thủ công trong Scene.
+            Transform abilityRoot = FindSceneTransformByName("DNAAbilityHUD");
+            if (abilityRoot != null)
+            {
+                abilityPanel = abilityRoot.gameObject;
 
-            abilityTitleText = CreateText("AbilityTitle", abilityPanel.transform, "NĂNG LỰC DNA [X]", 15, new Color(0.88f, 0.96f, 1f, 1f), TextAnchor.UpperCenter);
-            RectTransform atRt = abilityTitleText.GetComponent<RectTransform>();
-            atRt.offsetMin = new Vector2(8f, 28f);
-            atRt.offsetMax = new Vector2(-8f, -6f);
+                Transform iconBackground = FindChildRecursive(abilityRoot, "AbilityIconBackground");
+                Transform icon = iconBackground != null
+                    ? FindChildRecursive(iconBackground, "AbilityIcon")
+                    : FindChildRecursive(abilityRoot, "AbilityIcon");
+                Transform status = FindChildRecursive(abilityRoot, "AbilityStatusText");
 
-            abilityStatusText = CreateText("AbilityStatus", abilityPanel.transform, "Trống (Giữ Chuột Trái 2s trên xác quái)", 13, new Color(0.60f, 0.66f, 0.74f, 1f), TextAnchor.LowerCenter);
-            RectTransform asRt = abilityStatusText.GetComponent<RectTransform>();
-            asRt.offsetMin = new Vector2(8f, 6f);
-            asRt.offsetMax = new Vector2(-8f, -26f);
+                abilityIconImage = icon != null ? icon.GetComponent<Image>() : null;
+                abilityStatusText = status != null ? status.GetComponent<TMP_Text>() : null;
 
-            // Weapon HUD đã được desen trong GameplayHUD_Canvas.
-            // Chỉ bind tham chiếu, không tạo Panel/Text trùng bằng code.
+                if (abilityIconImage == null)
+                    Debug.LogError("[GameHUDManager] DNAbilityHUD thiếu Image AbilityIcon.", abilityRoot);
+                if (abilityStatusText == null)
+                    Debug.LogError("[GameHUDManager] DNAbilityHUD thiếu TextMeshPro AbilityStatusText.", abilityRoot);
+
+                if (abilityIconImage != null) abilityIconImage.gameObject.SetActive(false);
+                if (abilityStatusText != null) abilityStatusText.gameObject.SetActive(false);
+            }
+            else
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy DNAbilityHUD trong GameplayHUD_Canvas.", this);
+            }
+
+            // Weapon HUD đã được thiết kế trong Scene.
             BindSceneWeaponHUD();
         }
 
@@ -3185,35 +3265,63 @@ namespace EvoDNA.UI
             docViewerFallbackCard.SetActive(false);
         }
 
-        private void BuildConfirmDialogPopup()
+        private void BindSceneConfirmDialog()
         {
-            confirmDialogRoot = CreatePanel("ConfirmDialogPopup", transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(540f, 260f), new Color(0.06f, 0.08f, 0.12f, 0.98f));
-
-            GameObject titleBar = CreatePanel("ConfirmTitleBar", confirmDialogRoot.transform, new Vector2(0.5f, 1f), new Vector2(0f, -30f), new Vector2(500f, 40f), new Color(0.32f, 0.12f, 0.14f, 1f));
-            confirmTitleText = CreateText("ConfirmTitle", titleBar.transform, "XÁC NHẬN", 18, Color.white, TextAnchor.MiddleCenter);
-
-            GameObject bodyBox = CreatePanel("ConfirmBodyBox", confirmDialogRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(490f, 110f), Color.clear);
-            confirmBodyText = CreateText("ConfirmBody", bodyBox.transform, string.Empty, 18, new Color(0.94f, 0.96f, 1f, 1f), TextAnchor.MiddleCenter);
-
-            CreateButton(confirmDialogRoot.transform, "ĐỒNG Ý GHI ĐÈ", new Vector2(-115f, -86f), new Vector2(200f, 44f), () =>
+            Transform gameplayCanvas = FindSceneTransformByName("GameplayHUD_Canvas");
+            Transform overwriteRoot = FindChildRecursive(gameplayCanvas, "AbilityOverwrite");
+            if (overwriteRoot == null)
             {
-                Action cb = onConfirmYes;
-                onConfirmYes = null;
-                onConfirmNo = null;
-                CloseAllOverlayPopups();
-                cb?.Invoke();
-            }, new Color(0.16f, 0.50f, 0.30f, 1f));
+                Debug.LogError("[GameHUDManager] Không tìm thấy AbilityOverwrite trong GameplayHUD_Canvas.", this);
+                return;
+            }
 
-            CreateButton(confirmDialogRoot.transform, "HỦY BỎ", new Vector2(115f, -86f), new Vector2(200f, 44f), () =>
+            Transform panel = FindChildRecursive(overwriteRoot, "AbilityOverwritePanel");
+            if (panel == null)
             {
-                Action cb = onConfirmNo;
-                onConfirmYes = null;
-                onConfirmNo = null;
-                CloseAllOverlayPopups();
-                cb?.Invoke();
-            }, new Color(0.48f, 0.18f, 0.18f, 1f));
+                Debug.LogError("[GameHUDManager] Không tìm thấy AbilityOverwritePanel.", this);
+                return;
+            }
+
+            confirmDialogRoot = overwriteRoot.gameObject;
+            confirmTitleText = FindChildRecursive(panel, "TitleText")?.GetComponent<TMP_Text>();
+            confirmDescriptionText = FindChildRecursive(panel, "DescriptionText")?.GetComponent<TMP_Text>();
+            confirmWarningText = FindChildRecursive(panel, "WarningText")?.GetComponent<TMP_Text>();
+            confirmYesButton = FindChildRecursive(panel, "ConfirmButton")?.GetComponent<Button>();
+            confirmNoButton = FindChildRecursive(panel, "CancelButton")?.GetComponent<Button>();
+
+            if (confirmTitleText == null || confirmDescriptionText == null || confirmWarningText == null ||
+                confirmYesButton == null || confirmNoButton == null)
+            {
+                Debug.LogError("[GameHUDManager] Thiếu TMP_Text/Button trong AbilityOverwrite. Kiểm tra TitleText, DescriptionText, WarningText, ConfirmButton và CancelButton.", this);
+                confirmDialogRoot = null;
+                return;
+            }
+
+            // Gắn lại callback bằng code, giữ nguyên giao diện và kích thước đã thiết kế trong Scene.
+            confirmYesButton.onClick = new Button.ButtonClickedEvent();
+            confirmYesButton.onClick.AddListener(HandleConfirmOverwrite);
+            confirmNoButton.onClick = new Button.ButtonClickedEvent();
+            confirmNoButton.onClick.AddListener(HandleCancelOverwrite);
 
             confirmDialogRoot.SetActive(false);
+        }
+
+        private void HandleConfirmOverwrite()
+        {
+            Action callback = onConfirmYes;
+            onConfirmYes = null;
+            onConfirmNo = null;
+            CloseAllOverlayPopups();
+            callback?.Invoke();
+        }
+
+        private void HandleCancelOverwrite()
+        {
+            Action callback = onConfirmNo;
+            onConfirmYes = null;
+            onConfirmNo = null;
+            CloseAllOverlayPopups();
+            callback?.Invoke();
         }
 
         private void BuildHelpPopup()
@@ -4353,75 +4461,105 @@ namespace EvoDNA.UI
             gameOverRoot.SetActive(false);
         }
 
-        private void BuildSaveSlotsPopup()
+        private void BindSceneSaveSlotsCanvas()
         {
-            saveSlotsPopupRoot = CreateFullScreenOverlay("SaveSlotsPopup", new Color(0.01f, 0.02f, 0.035f, 0.80f));
+            Transform canvas = FindChildRecursive(transform, "SaveSlotsCanvas");
+            if (canvas == null)
+            {
+                Debug.LogError("[GameHUDManager] Không tìm thấy SaveSlotsCanvas trong GameHUD_CanvasManager.", this);
+                return;
+            }
 
-            GameObject card = CreatePanel("SaveSlotsCard", saveSlotsPopupRoot.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(680f, 470f), new Color(0.055f, 0.08f, 0.115f, 0.98f));
-            AddPanelOutline(card, new Color(0.18f, 0.56f, 0.66f, 0.88f), 2f);
+            sceneSaveSlotsCanvasObj = canvas.gameObject;
+            saveSlotsPopupRoot = sceneSaveSlotsCanvasObj;
 
-            GameObject accent = CreatePanel("TopAccent", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, -2f), new Vector2(680f, 4f), new Color(0.24f, 0.84f, 0.92f, 1f));
-            accent.GetComponent<Image>().raycastTarget = false;
+            Transform panel = FindChildRecursive(canvas, "SaveSlotsPanel");
+            Transform title = FindChildRecursive(panel, "TitleText");
+            saveSlotsTitleText = title != null ? title.GetComponent<TMP_Text>() : null;
 
-            GameObject header = CreatePanel("Header", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, -44f), new Vector2(632f, 64f), new Color(0.09f, 0.13f, 0.19f, 1f));
-            AddPanelOutline(header, new Color(0.16f, 0.30f, 0.40f, 0.8f), 1f);
-
-            saveSlotsTitleText = CreateText("Title", header.transform, "LƯU / TẢI TIẾN TRÌNH (3 KHE LƯU)", 20, new Color(0.92f, 0.97f, 1f, 1f), TextAnchor.MiddleCenter);
-            RectTransform tRt = saveSlotsTitleText.GetComponent<RectTransform>();
-            tRt.offsetMin = new Vector2(12f, 24f);
-            tRt.offsetMax = new Vector2(-12f, -4f);
-
-            saveSlotsSubtitleText = CreateText("Subtitle", header.transform, "Chọn khe lưu trữ dữ liệu JSON", 13, new Color(0.62f, 0.78f, 0.88f, 1f), TextAnchor.MiddleCenter);
-            saveSlotsSubtitleText.fontStyle = FontStyle.Normal;
-            RectTransform sRt = saveSlotsSubtitleText.GetComponent<RectTransform>();
-            sRt.offsetMin = new Vector2(12f, 4f);
-            sRt.offsetMax = new Vector2(-12f, -34f);
+            // Subtitle là tùy chọn; giao diện scene hiện tại không bắt buộc phải có.
+            Transform subtitle = FindChildRecursive(panel, "SubtitleText");
+            saveSlotsSubtitleText = subtitle != null ? subtitle.GetComponent<TMP_Text>() : null;
 
             for (int i = 0; i < SaveManager.MaxSlots; i++)
             {
                 int slotNum = i + 1;
-                float yPos = -136f - i * 94f;
-                GameObject row = CreatePanel($"SaveSlotRow_{slotNum}", card.transform, new Vector2(0.5f, 1f), new Vector2(0f, yPos), new Vector2(632f, 80f), new Color(0.09f, 0.13f, 0.18f, 0.96f));
-                AddPanelOutline(row, new Color(0.18f, 0.34f, 0.44f, 0.75f), 1.2f);
-
-                Text infoTxt = CreateText("InfoText", row.transform, $"KHE {slotNum}", 15, Color.white, TextAnchor.MiddleLeft);
-                infoTxt.lineSpacing = 1.25f;
-                RectTransform iRt = infoTxt.GetComponent<RectTransform>();
-                iRt.offsetMin = new Vector2(18f, 8f);
-                iRt.offsetMax = new Vector2(-214f, -8f);
-                saveSlotInfoTexts[i] = infoTxt;
-
-                GameObject actionBtnObj = CreatePanel("ActionBtn", row.transform, new Vector2(1f, 0.5f), new Vector2(-148f, 0f), new Vector2(110f, 44f), new Color(0.13f, 0.48f, 0.34f, 1f));
-                AddPanelOutline(actionBtnObj, new Color(0.28f, 0.80f, 0.56f, 0.75f), 1.2f);
-                Button actBtn = actionBtnObj.AddComponent<Button>();
-                ApplyButtonColorTint(actBtn, new Color(0.13f, 0.48f, 0.34f, 1f));
-                AttachUiHoverSound(actionBtnObj);
-                actBtn.onClick.AddListener(() =>
+                Transform slot = FindChildRecursive(panel, $"SaveSlot_{slotNum}");
+                if (slot == null)
                 {
-                    AudioManager.Instance.PlayUiClick();
-                    HandleSaveSlotAction(slotNum);
-                });
-                saveSlotActionButtons[i] = actBtn;
-                saveSlotActionBtnLabels[i] = CreateText("Lbl", actionBtnObj.transform, "TẢI", 15, Color.white, TextAnchor.MiddleCenter);
+                    Debug.LogError($"[GameHUDManager] Không tìm thấy SaveSlot_{slotNum} trong SaveSlotsPanel.", this);
+                    continue;
+                }
 
-                GameObject delBtnObj = CreatePanel("DeleteBtn", row.transform, new Vector2(1f, 0.5f), new Vector2(-48f, 0f), new Vector2(72f, 44f), new Color(0.46f, 0.16f, 0.16f, 1f));
-                AddPanelOutline(delBtnObj, new Color(0.80f, 0.32f, 0.32f, 0.75f), 1.2f);
-                Button delBtn = delBtnObj.AddComponent<Button>();
-                ApplyButtonColorTint(delBtn, new Color(0.46f, 0.16f, 0.16f, 1f));
-                AttachUiHoverSound(delBtnObj);
-                delBtn.onClick.AddListener(() =>
+                Transform nameText = FindChildRecursive(slot, "SaveNameText");
+                Transform infoText = FindChildRecursive(slot, "SaveInfoText");
+                Transform load = FindChildRecursive(slot, "LoadButton");
+                Transform delete = FindChildRecursive(slot, "DeleteButton");
+
+                saveSlotBackgroundImages[i] = slot.GetComponent<Image>();
+                saveSlotNameTexts[i] = nameText != null ? nameText.GetComponent<TMP_Text>() : null;
+                saveSlotInfoTexts[i] = infoText != null ? infoText.GetComponent<TMP_Text>() : null;
+                saveSlotActionButtons[i] = load != null ? load.GetComponent<Button>() : null;
+                saveSlotActionBtnLabels[i] = load != null ? load.GetComponentInChildren<TMP_Text>(true) : null;
+                saveSlotDeleteBtnObjs[i] = delete != null ? delete.gameObject : null;
+                if (saveSlotBackgroundImages[i] == null)
+                    Debug.LogWarning($"[GameHUDManager] SaveSlot_{slotNum} thiếu Image nền để đổi sprite.", this);
+
+                if (saveSlotActionButtons[i] != null)
                 {
-                    AudioManager.Instance.PlayUiClick();
-                    HandleDeleteSaveSlot(slotNum);
-                });
-                CreateText("Lbl", delBtnObj.transform, "XÓA", 14, Color.white, TextAnchor.MiddleCenter);
-                saveSlotDeleteBtnObjs[i] = delBtnObj;
+                    saveSlotActionButtons[i].onClick.RemoveAllListeners();
+                    saveSlotActionButtons[i].onClick.AddListener(() =>
+                    {
+                        if (AudioManager.Instance != null) AudioManager.Instance.PlayUiClick();
+                        HandleSaveSlotAction(slotNum);
+                    });
+                }
+                else Debug.LogError($"[GameHUDManager] LoadButton trong SaveSlot_{slotNum} thiếu component Button.", this);
+
+                if (delete != null)
+                {
+                    Button deleteButton = delete.GetComponent<Button>();
+                    if (deleteButton != null)
+                    {
+                        deleteButton.onClick.RemoveAllListeners();
+                        deleteButton.onClick.AddListener(() =>
+                        {
+                            if (AudioManager.Instance != null) AudioManager.Instance.PlayUiClick();
+                            HandleDeleteSaveSlot(slotNum);
+                        });
+                    }
+                    else Debug.LogWarning($"[GameHUDManager] DeleteButton trong SaveSlot_{slotNum} thiếu component Button.", this);
+                }
             }
 
-            GameObject closeBtn = CreateTopAnchoredButton(card.transform, "ĐÓNG [ESC]", new Vector2(0f, -424f), new Vector2(260f, 44f), CloseAllOverlayPopups, new Color(0.32f, 0.12f, 0.14f, 1f), 16);
-            AddPanelOutline(closeBtn, new Color(0.76f, 0.28f, 0.30f, 0.75f), 1.2f);
+            Transform close = FindChildRecursive(panel, "CloseButton");
+            if (close != null)
+            {
+                Button closeButton = close.GetComponent<Button>();
+                if (closeButton != null)
+                {
+                    closeButton.onClick.RemoveAllListeners();
+                    closeButton.onClick.AddListener(() =>
+                    {
+                        if (AudioManager.Instance != null) AudioManager.Instance.PlayUiClick();
+                        CloseAllOverlayPopups();
+                    });
+                }
+                else Debug.LogWarning("[GameHUDManager] CloseButton thiếu component Button.", this);
+            }
+            else Debug.LogError("[GameHUDManager] Không tìm thấy CloseButton trong SaveSlotsPanel.", this);
 
+            // Bắt đầu ở trạng thái ẩn; khi mở sẽ dùng đúng dữ liệu SaveManager hiện có.
             saveSlotsPopupRoot.SetActive(false);
+            RefreshSaveSlotsPopup();
+        }
+
+        private static void SetTextAlpha(TMP_Text text, float alpha)
+        {
+            if (text == null) return;
+            Color color = text.color;
+            color.a = alpha;
+            text.color = color;
         }
 
         private void BuildClawSlashOverlay()

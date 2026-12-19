@@ -23,8 +23,11 @@ namespace EvoDNA.Player
         [SerializeField] private float dashCooldown = 15.0f;
         [SerializeField] private float dashNoiseRadius = 8.0f;
 
+        private const float MinimumCloakDuration = 10.0f;
+        private const float MinimumCloakPostCooldown = 10.0f;
+
         [Header("Infiltrator Ability: Invisibility (GDD Table 6.4)")]
-        [SerializeField] private float cloakDuration = 4.0f;
+        [SerializeField] private float cloakDuration = 10.0f;
         [SerializeField] private float cloakCooldown = 20.0f;
 
         private FirstPersonController fpController;
@@ -37,6 +40,7 @@ namespace EvoDNA.Player
 
         public MonsterAbilityType CurrentAbility => currentAbility;
         public bool IsCloaked => isCloaked;
+        public float CloakRemaining => isCloaked ? Mathf.Max(0f, cloakEndTime - Time.time) : 0f;
         public bool HasTriggeredFirstParasiteSB5 => hasTriggeredFirstParasiteSB5;
         public float CooldownRemaining => Mathf.Max(0f, nextReadyTime - Time.time);
 
@@ -65,6 +69,16 @@ namespace EvoDNA.Player
         {
             fpController = GetComponent<FirstPersonController>();
             playerHealth = GetComponent<PlayerHealth>();
+            // Đảm bảo giá trị tàng hình đạt tối thiểu 10 giây và hồi chiêu đủ lớn để luôn có tối thiểu 10s hồi chiêu sau khi hết tàng hình
+            // (tránh Scene cũ serialize cloakDuration=4, cloakCooldown=8 làm hết 10s tàng hình là dùng được luôn)
+            if (cloakDuration < MinimumCloakDuration)
+            {
+                cloakDuration = MinimumCloakDuration;
+            }
+            if (cloakCooldown < cloakDuration + MinimumCloakPostCooldown)
+            {
+                cloakCooldown = cloakDuration + MinimumCloakPostCooldown;
+            }
         }
 
         private void Start()
@@ -232,7 +246,7 @@ namespace EvoDNA.Player
                 nextReadyTime = Time.time + cloakCooldown;
                 GameEvents.RaisePlayerHiddenChanged(true);
                 AudioManager.Instance.PlayDnaCloak();
-                GameHUDManager.Instance.ShowNotification("Kích hoạt TÀNG HÌNH (4 giây)! Lưu ý: Tấn công hoặc tương tác sẽ hủy tàng hình.", 2.4f);
+                GameHUDManager.Instance.ShowNotification($"Kích hoạt TÀNG HÌNH ({Mathf.RoundToInt(cloakDuration)} giây)! Lưu ý: Tấn công hoặc tương tác sẽ hủy tàng hình.", 2.4f);
             }
 
             PushAbilityHUD();
@@ -264,7 +278,15 @@ namespace EvoDNA.Player
         {
             if (GameHUDManager.HasInstance)
             {
-                GameHUDManager.Instance.UpdateAbilityHUD(currentAbility, CooldownRemaining, activeTotalCooldown, isCloaked);
+                bool isDashActive = currentAbility == MonsterAbilityType.CrawlerDash &&
+                                    fpController != null && fpController.IsDashActive;
+                GameHUDManager.Instance.UpdateAbilityHUD(
+                    currentAbility,
+                    CooldownRemaining,
+                    activeTotalCooldown,
+                    isCloaked,
+                    isDashActive,
+                    CloakRemaining);
             }
         }
     }

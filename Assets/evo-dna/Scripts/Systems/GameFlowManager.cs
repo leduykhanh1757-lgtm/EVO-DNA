@@ -15,7 +15,8 @@ namespace EvoDNA.Systems
         Playing = 1,
         Paused = 2,
         GameOver = 3,
-        Settings = 4
+        Settings = 4,
+        Cutscene = 5
     }
 
     /// <summary>
@@ -39,6 +40,7 @@ namespace EvoDNA.Systems
 
         private static GameFlowManager instance;
         private static int lastEscConsumedFrame = -1;
+        private static bool pendingStartNewGameAfterReload;
 
         public static void ConsumeEscapeThisFrame()
         {
@@ -105,6 +107,7 @@ namespace EvoDNA.Systems
         {
             instance = null;
             lastEscConsumedFrame = -1;
+            pendingStartNewGameAfterReload = false;
             Time.timeScale = 1f;
         }
 
@@ -134,7 +137,12 @@ namespace EvoDNA.Systems
             CachePlayer();
             ApplySettingsToRuntime();
 
-            if (showMainMenuOnStart)
+            if (pendingStartNewGameAfterReload)
+            {
+                pendingStartNewGameAfterReload = false;
+                BeginNewGameWithIntroCutscene();
+            }
+            else if (showMainMenuOnStart)
             {
                 EnterMainMenu();
             }
@@ -157,6 +165,7 @@ namespace EvoDNA.Systems
             if (kb == null) return;
             if (audioRefreshTimer <= 0f) { RefreshAudioSources(); audioRefreshTimer = 1f; }
             else audioRefreshTimer -= Time.unscaledDeltaTime;
+            if (currentState == GameFlowState.Cutscene) return;
             if (currentState == GameFlowState.Settings && kb.bKey.wasPressedThisFrame)
             {
                 if (GameHUDManager.HasInstance &&
@@ -226,8 +235,11 @@ namespace EvoDNA.Systems
 
         public void StartNewGame()
         {
+            if (currentState == GameFlowState.Cutscene) return;
+
             if (hasStartedSession)
             {
+                pendingStartNewGameAfterReload = true;
                 SaveManager.Instance.ResetPlayTimeForNewGame();
                 Time.timeScale = 1f;
                 SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
@@ -235,7 +247,24 @@ namespace EvoDNA.Systems
             }
 
             SaveManager.Instance.ResetPlayTimeForNewGame();
+            BeginNewGameWithIntroCutscene();
+        }
+
+        private void BeginNewGameWithIntroCutscene()
+        {
             hasStartedSession = true;
+            currentState = GameFlowState.Cutscene;
+            Time.timeScale = 0f;
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+
+            GameHUDManager.Instance.CloseAllOverlayPopups();
+            GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Cutscene);
+            IntroCutsceneController.Instance.PlayIntroThenWakeUp(CompleteIntroCutsceneAndEnterLab);
+        }
+
+        private void CompleteIntroCutsceneAndEnterLab()
+        {
             EnterGameplay();
             GameHUDManager.Instance.ShowNotification("Tỉnh dậy trong Lab sơ cấp Tầng 1... Hãy tìm đồ đạc và mật mã thoát khỏi phòng.", 4.0f);
         }
@@ -353,6 +382,7 @@ namespace EvoDNA.Systems
 
         public void ReturnToMainMenu()
         {
+            pendingStartNewGameAfterReload = false;
             Time.timeScale = 1f;
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
@@ -588,6 +618,7 @@ namespace EvoDNA.Systems
                 if (src == null || audioSourceBaseVolumes.ContainsKey(src)) continue;
                 // AudioManager tự áp dụng MusicVolume & SfxVolume mượt cho crossfade/pool của nó
                 if (audioMgrRoot != null && (src.transform == audioMgrRoot || src.transform.IsChildOf(audioMgrRoot))) continue;
+                if (IntroCutsceneController.IsCutsceneAudioSource(src)) continue;
                 audioSourceBaseVolumes[src] = src.volume;
                 cachedAudioSources.Add(src);
             }

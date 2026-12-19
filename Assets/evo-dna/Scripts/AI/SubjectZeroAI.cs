@@ -104,6 +104,7 @@ namespace EvoDNA.AI
         private Transform player;
         private PlayerHealth playerHealth;
         private FirstPersonController playerController;
+        private DNAAbilitySystem playerAbility;
 
         private BossState state = BossState.Dormant;
         private float currentHealth;
@@ -115,6 +116,10 @@ namespace EvoDNA.AI
         private float nextFinisherTime;
         private Vector3 chargeDirection;
         private float chargeTravelled;
+        private Vector3 lastKnownPlayerPos;
+        private bool hasLastKnownPlayerPos;
+        private float lostSightTimer;
+        private bool bossEncounterStarted;
 
         private Vector3 spawnPosition;
         private Quaternion spawnRotation;
@@ -176,6 +181,9 @@ namespace EvoDNA.AI
             nextFinisherTime = 0f;
             isWandering = false;
             nextWanderTime = Time.time + UnityEngine.Random.Range(wanderIdleMin, wanderIdleMax);
+            hasLastKnownPlayerPos = false;
+            lostSightTimer = 0f;
+            bossEncounterStarted = false;
 
             if (agent != null)
             {
@@ -216,12 +224,24 @@ namespace EvoDNA.AI
 
         private bool EnsurePlayer()
         {
-            if (player != null) return true;
+            if (player != null)
+            {
+                if (playerAbility == null && playerController != null)
+                    playerAbility = playerController.GetComponent<DNAAbilitySystem>();
+                return true;
+            }
             playerController = FindFirstObjectByType<FirstPersonController>();
             if (playerController == null) return false;
             player = playerController.transform;
             playerHealth = playerController.GetComponent<PlayerHealth>();
+            playerAbility = playerController.GetComponent<DNAAbilitySystem>();
             return true;
+        }
+
+        private bool IsPlayerConcealed()
+        {
+            return (playerAbility != null && playerAbility.IsCloaked) ||
+                   (playerController != null && playerController.IsHidden);
         }
 
         private void Update()
@@ -258,13 +278,20 @@ namespace EvoDNA.AI
 
         private void UpdateDormant(float dist)
         {
-            // Chỉ phát hiện người chơi cùng tầng (Trùm đi khắp Tầng hầm, có thể đi ngay bên dưới người chơi ở tầng trên)
+            // Chỉ phát hiện người chơi cùng tầng và KHÔNG đang tàng hình / ẩn nấp
             bool sameFloor = Mathf.Abs(player.position.y - transform.position.y) < 3f;
-            if (dist <= aggroRadius && sameFloor)
+            if (!IsPlayerConcealed() && dist <= aggroRadius && sameFloor)
             {
                 isWandering = false;
-                Roar();
-                if (AudioManager.HasInstance) AudioManager.Instance.SetBossMusic(true);
+                lastKnownPlayerPos = player.position;
+                hasLastKnownPlayerPos = true;
+                lostSightTimer = 0f;
+                if (!bossEncounterStarted)
+                {
+                    bossEncounterStarted = true;
+                    Roar();
+                    if (AudioManager.HasInstance) AudioManager.Instance.SetBossMusic(true);
+                }
                 EnterState(BossState.Chase);
                 return;
             }
@@ -400,6 +427,17 @@ namespace EvoDNA.AI
 
         private void UpdateChase(float dist)
         {
+            // Người chơi đang tàng hình hoặc ẩn nấp -> Trùm mất dấu, chỉ đi dò tới vị trí nhìn thấy cuối rồi quay lại lang thang
+            if (IsPlayerConcealed())
+            {
+                UpdateLostSightSearch();
+                return;
+            }
+
+            lastKnownPlayerPos = player.position;
+            hasLastKnownPlayerPos = true;
+            lostSightTimer = 0f;
+
             FacePlayer(6f);
             TryOpenNearbyDoors();
 
@@ -442,7 +480,43 @@ namespace EvoDNA.AI
                     nextRepathTime = Time.time + 0.25f;
                 }
             }
-            SetAnimSpeed(IsPhase2 ? 1f : 0.65f);
+            // Ngưỡng chuyển Walk -> Run trong AC_SubjectZero_Quai2 là Speed > 0.75: luôn chạy khi truy đuổi cả 2 giai đoạn
+            if (animator != null) animator.speed = IsPhase2 ? 1.18f : 1.0f;
+            SetAnimSpeed(1.0f);
+        }
+
+        private void UpdateLostSightSearch()
+        {
+            lostSightTimer += Time.deltaTime;
+            if (animator != null) animator.speed = 1f;
+
+            if (hasLastKnownPlayerPos && agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
+            {
+                agent.speed = wanderSpeed;
+                agent.isStopped = false;
+                if (!agent.pathPending && (!agent.hasPath || (agent.destination - lastKnownPlayerPos).sqrMagnitude > 0.5f))
+                {
+                    agent.SetDestination(lastKnownPlayerPos);
+                }
+
+                TryOpenNearbyDoors();
+                SetAnimSpeed(0.5f);
+
+                Vector3 toLast = lastKnownPlayerPos - transform.position;
+                toLast.y = 0f;
+                bool reachedLast = toLast.sqrMagnitude <= 2.25f || (!agent.pathPending && agent.remainingDistance <= agent.stoppingDistance + 0.4f);
+                if (!reachedLast && lostSightTimer < 3.2f)
+                {
+                    return;
+                }
+            }
+
+            hasLastKnownPlayerPos = false;
+            isWandering = false;
+            nextWanderTime = Time.time + 0.8f;
+            StopAgent();
+            SetAnimSpeed(0f);
+            EnterState(BossState.Dormant);
         }
 
         private void BeginSwipe()
@@ -457,12 +531,12 @@ namespace EvoDNA.AI
 
         private void UpdateSwipe(float dist)
         {
-            if (!attackResolved) FacePlayer(8f);
+            if (!attackResolved && !IsPlayerConcealed()) FacePlayer(8f);
 
             if (!attackResolved && stateTimer >= swipeHitDelay)
             {
                 attackResolved = true;
-                if (dist <= swipeRange * 1.2f && IsPlayerInFront(0.2f))
+                if (!IsPlayerConcealed() && dist <= swipeRange * 1.2f && IsPlayerInFront(0.2f))
                 {
                     DamagePlayer(swipeDamage);
                     if (playerController != null)
@@ -487,15 +561,25 @@ namespace EvoDNA.AI
 
         private void UpdateChargeWindup()
         {
-            FacePlayer(10f);
+            if (!IsPlayerConcealed()) FacePlayer(10f);
             if (stateTimer < chargeWindup) return;
+
+            if (IsPlayerConcealed())
+            {
+                EnterState(BossState.Chase);
+                return;
+            }
 
             chargeDirection = player.position - transform.position;
             chargeDirection.y = 0f;
             chargeDirection = chargeDirection.sqrMagnitude > 0.01f ? chargeDirection.normalized : transform.forward;
             chargeTravelled = 0f;
             attackResolved = false;
-            if (animator != null) animator.SetTrigger(JumpAttackHash);
+            if (animator != null)
+            {
+                animator.speed = 1.35f;
+                animator.SetTrigger(JumpAttackHash);
+            }
             SetAnimSpeed(1f);
             EnterState(BossState.Charging);
         }
@@ -511,7 +595,7 @@ namespace EvoDNA.AI
             chargeTravelled += step;
             transform.rotation = Quaternion.LookRotation(chargeDirection);
 
-            if (!attackResolved)
+            if (!attackResolved && !IsPlayerConcealed())
             {
                 Vector3 toPlayer = player.position - transform.position;
                 toPlayer.y = 0f;
@@ -551,7 +635,7 @@ namespace EvoDNA.AI
 
         private void UpdateAcidSpit()
         {
-            FacePlayer(10f);
+            if (!IsPlayerConcealed()) FacePlayer(10f);
             if (!attackResolved && stateTimer >= 0.5f)
             {
                 attackResolved = true;
@@ -577,14 +661,14 @@ namespace EvoDNA.AI
 
         private void UpdateFinisher(float dist)
         {
-            if (!attackResolved) FacePlayer(4f);
+            if (!attackResolved && !IsPlayerConcealed()) FacePlayer(4f);
 
             if (!attackResolved && stateTimer >= finisherWarning)
             {
                 attackResolved = true;
                 if (animator != null) animator.SetTrigger(SwipeAttackHash);
                 if (AudioManager.HasInstance) AudioManager.Instance.PlayMonsterAttack(transform.position);
-                if (dist <= finisherRange && IsPlayerInFront(0.3f) && playerHealth != null)
+                if (!IsPlayerConcealed() && dist <= finisherRange && IsPlayerInFront(0.3f) && playerHealth != null)
                 {
                     playerHealth.TakeDamage(9999f, ignoreInvulnerability: true);
                 }
@@ -679,6 +763,12 @@ namespace EvoDNA.AI
 
             if (state == BossState.Dormant)
             {
+                bossEncounterStarted = true;
+                if (player != null)
+                {
+                    lastKnownPlayerPos = player.position;
+                    hasLastKnownPlayerPos = true;
+                }
                 Roar();
                 if (AudioManager.HasInstance) AudioManager.Instance.SetBossMusic(true);
                 EnterState(BossState.Chase);
@@ -745,6 +835,10 @@ namespace EvoDNA.AI
         {
             state = next;
             stateTimer = 0f;
+            if (animator != null && next != BossState.Stunned && next != BossState.Charging)
+            {
+                animator.speed = 1f;
+            }
         }
 
         private void StopAgent()
@@ -822,7 +916,10 @@ namespace EvoDNA.AI
             }
 
             Vector3 origin = transform.position + Vector3.up * 2.1f + transform.forward * 0.8f;
-            Vector3 target = player.position + Vector3.up * 1.1f;
+            Vector3 targetPos = IsPlayerConcealed()
+                ? (hasLastKnownPlayerPos ? lastKnownPlayerPos : transform.position + transform.forward * 8f)
+                : player.position;
+            Vector3 target = targetPos + Vector3.up * 1.1f;
             BossAcidProjectile.Spawn(origin, (target - origin).normalized, acidSpeed, acidDamage, transform);
         }
 
