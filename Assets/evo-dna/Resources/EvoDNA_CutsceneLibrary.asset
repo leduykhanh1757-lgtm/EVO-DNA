@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: EvoDNA_CutsceneLibrary
   m_EditorClassIdentifier: Assembly-CSharp::EvoDNA.Systems.CutsceneLibrary
   introCutscene: {fileID: 32900000, guid: dc71b822f3957684688ce4311074da7b, type: 3}
-  endingCutscene: {fileID: 0}
+  endingCutscene: {fileID: 32900000, guid: 850112d32965b34448067a379a85873c, type: 3}

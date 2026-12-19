@@ -263,6 +263,22 @@ namespace EvoDNA.Systems
             IntroCutsceneController.Instance.PlayIntroThenWakeUp(CompleteIntroCutsceneAndEnterLab);
         }
 
+        /// <summary>Phát cutscene kết thúc game rồi quay về Main Menu. Trả về false nếu chưa gán video kết thúc.</summary>
+        public bool TryPlayEndingCutscene()
+        {
+            if (currentState == GameFlowState.Cutscene || !IntroCutsceneController.HasEndingClip()) return false;
+
+            currentState = GameFlowState.Cutscene;
+            Time.timeScale = 0f;
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+
+            GameHUDManager.Instance.CloseAllOverlayPopups();
+            GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Cutscene);
+            IntroCutsceneController.Instance.PlayEnding(ReturnToMainMenu);
+            return true;
+        }
+
         private void CompleteIntroCutsceneAndEnterLab()
         {
             EnterGameplay();

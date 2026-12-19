@@ -113,6 +113,58 @@ namespace EvoDNA.Systems
             activeCoroutine = StartCoroutine(IntroAndWakeUpRoutine(onComplete));
         }
 
+        /// <summary>Trong CutsceneLibrary đã gán video kết thúc game hay chưa.</summary>
+        public static bool HasEndingClip()
+        {
+            CutsceneLibrary lib = Resources.Load<CutsceneLibrary>(CutsceneLibraryResourcePath);
+            return lib != null && lib.endingCutscene != null;
+        }
+
+        /// <summary>Phát video kết thúc game (giữ [SPACE]/[ESC] để bỏ qua). Màn hình vẫn đen khi gọi onComplete để chuyển về Main Menu không bị lóe.</summary>
+        public void PlayEnding(Action onComplete)
+        {
+            if (isPlayingSequence) return;
+            isPlayingSequence = true;
+
+            if (activeCoroutine != null)
+            {
+                StopCoroutine(activeCoroutine);
+            }
+            activeCoroutine = StartCoroutine(EndingRoutine(onComplete));
+        }
+
+        private IEnumerator EndingRoutine(Action onComplete)
+        {
+            EnsureOverlayBuilt();
+            canvasRoot.SetActive(true);
+            backdropBlack.gameObject.SetActive(true);
+            videoDisplay.gameObject.SetActive(false);
+            skipHintGroup.alpha = 0f;
+            skipHintGroup.gameObject.SetActive(false);
+            SetWakeVisualsActive(false);
+            SetFadeAlpha(1f);
+
+            if (AudioManager.HasInstance)
+            {
+                AudioManager.Instance.SetCutsceneAudioMuted(true);
+            }
+
+            CutsceneLibrary lib = Resources.Load<CutsceneLibrary>(CutsceneLibraryResourcePath);
+            if (lib != null && lib.endingCutscene != null)
+            {
+                yield return PlayVideoPhaseCoroutine(lib.endingCutscene);
+            }
+
+            CleanupVideoResources();
+            if (AudioManager.HasInstance)
+            {
+                AudioManager.Instance.SetCutsceneAudioMuted(false);
+            }
+            isPlayingSequence = false;
+            activeCoroutine = null;
+            onComplete?.Invoke();
+        }
+
         private VideoClip ResolveIntroClip()
         {
             CutsceneLibrary lib = Resources.Load<CutsceneLibrary>(CutsceneLibraryResourcePath);
@@ -315,7 +367,8 @@ namespace EvoDNA.Systems
                 }
 
                 // Bảo vệ nếu VideoPlayer tự dừng sớm vì hết clip
-                if (elapsed > 0.6f && !videoPlayer.isPlaying)
+                // (isPaused = Unity tạm dừng video khi người chơi Alt+Tab ra ngoài -> chờ quay lại, không bỏ qua cutscene)
+                if (elapsed > 0.6f && !videoPlayer.isPlaying && !videoPlayer.isPaused)
                 {
                     break;
                 }

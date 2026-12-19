@@ -89,6 +89,56 @@ namespace EvoDNA.Interaction
             }
         }
 
+        /// <summary>
+        /// Gọi sau khi nhân vật bị dịch chuyển tức thời (tải Checkpoint / khe lưu). Unity không gửi OnTriggerExit
+        /// trong trường hợp này, nên cửa ở chỗ cũ vẫn tưởng người chơi đứng cạnh và chiếm mất phím [E] của cửa khác.
+        /// </summary>
+        public static void ResyncPlayerPresence(FirstPersonController player)
+        {
+            if (player == null) return;
+            CharacterController cc = player.GetComponent<CharacterController>();
+            if (cc == null) return;
+
+            Physics.SyncTransforms();
+            ActiveTriggerDoor = null;
+            if (GameHUDManager.HasInstance) GameHUDManager.Instance.SetInteractPrompt(string.Empty);
+
+            DoorController nearest = null;
+            float nearestSqr = float.MaxValue;
+            DoorController[] doors = FindObjectsByType<DoorController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < doors.Length; i++)
+            {
+                DoorController door = doors[i];
+                door.isPlayerInsideTrigger = door.IsPlayerInZone(cc);
+                if (!door.isPlayerInsideTrigger) continue;
+
+                door.cachedPlayer = player;
+                float sqr = (door.runtimeTriggerZoneObj.transform.position - cc.bounds.center).sqrMagnitude;
+                if (sqr < nearestSqr)
+                {
+                    nearestSqr = sqr;
+                    nearest = door;
+                }
+            }
+
+            if (nearest != null)
+            {
+                ActiveTriggerDoor = nearest;
+                nearest.RefreshDoorPromptUI();
+            }
+        }
+
+        private bool IsPlayerInZone(CharacterController cc)
+        {
+            if (!isActiveAndEnabled || runtimeTriggerZoneObj == null || !runtimeTriggerZoneObj.activeInHierarchy) return false;
+            BoxCollider zone = runtimeTriggerZoneObj.GetComponent<BoxCollider>();
+            if (zone == null) return false;
+
+            Bounds body = cc.bounds;
+            Vector3 gap = zone.ClosestPoint(body.center) - body.center;
+            return Mathf.Abs(gap.y) <= body.extents.y && new Vector2(gap.x, gap.z).magnitude <= body.extents.x;
+        }
+
         [Header("1. Phân loại Cửa")]
         [SerializeField] private DoorType doorType = DoorType.Normal;
         [SerializeField] private DoorMotionMode motionMode = DoorMotionMode.RotateHinge;

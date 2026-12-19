@@ -541,6 +541,9 @@ namespace EvoDNA.Systems
 
                 InventoryManager inv = playerObj.GetComponent<InventoryManager>();
                 if (inv != null) inv.RestoreInventoryOnDeath();
+
+                // Cửa nhận lại đúng vị trí mới của người chơi (sau khi túi đồ đã khôi phục để lời nhắc [E] hiện đúng)
+                DoorController.ResyncPlayerPresence(fp);
             }
 
             // 7. Khôi phục trạng thái Nhiệm vụ

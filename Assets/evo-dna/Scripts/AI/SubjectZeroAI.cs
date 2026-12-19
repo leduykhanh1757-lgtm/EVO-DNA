@@ -140,6 +140,12 @@ namespace EvoDNA.AI
         private GameObject coreObject;
         private Collider coreCollider;
         private Renderer coreRenderer;
+        private Transform coreVisual;
+        private Transform coreSpineLow;
+        private Transform coreSpine;
+        private Transform coreNeck;
+        // Mặt lưng cách xương Spine2 ~0.11 (ở tỉ lệ 1) trong mọi tư thế -> tâm lõi nhô ra một chút, phần còn lại chìm trong lưng
+        private const float CoreBackOffset = 0.16f;
         private Renderer[] bodyRenderers;
         private readonly RaycastHit[] floorHits = new RaycastHit[8];
         private float deadFloorY;
@@ -897,7 +903,9 @@ namespace EvoDNA.AI
             if (state == BossState.Dead)
             {
                 AlignDeadCorpseToFloor();
+                return;
             }
+            UpdateCoreVisual();
         }
 
         private void AlignDeadCorpseToFloor()
@@ -1102,7 +1110,7 @@ namespace EvoDNA.AI
             {
                 coreSphere.radius = 0.68f;
             }
-            coreRenderer = coreObject.GetComponent<Renderer>();
+            BuildCoreVisual();
             if (coreRenderer != null)
             {
                 Shader lit = Shader.Find("Universal Render Pipeline/Lit");
@@ -1115,6 +1123,43 @@ namespace EvoDNA.AI
                 coreRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
             RefreshCoreVisual();
+        }
+
+        // coreObject chỉ là vùng va chạm (phải lồi ra ngoài lớp va chạm thân để đạn / đồ ném trúng được).
+        // Quả lõi đỏ nhìn thấy là object riêng, bám sát lưng theo xương sống ở mọi tư thế (khom, chạy, choáng...).
+        private void BuildCoreVisual()
+        {
+            Renderer hitboxRenderer = coreObject.GetComponent<Renderer>();
+            coreSpineLow = FindDeep(transform, "mixamorig:Spine1");
+            coreSpine = FindDeep(transform, "mixamorig:Spine2");
+            coreNeck = FindDeep(transform, "mixamorig:Neck");
+            if (coreSpineLow == null || coreSpine == null || coreNeck == null)
+            {
+                coreRenderer = hitboxRenderer;
+                return;
+            }
+
+            if (hitboxRenderer != null) hitboxRenderer.enabled = false;
+            GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            visual.name = "Boss_ParasiteCore_Visual";
+            Collider visualCollider = visual.GetComponent<Collider>();
+            visualCollider.enabled = false;
+            Destroy(visualCollider);
+            coreVisual = visual.transform;
+            coreVisual.SetParent(transform, false);
+            coreVisual.localScale = Vector3.one * 0.45f;
+            coreRenderer = visual.GetComponent<Renderer>();
+            UpdateCoreVisual();
+        }
+
+        private void UpdateCoreVisual()
+        {
+            if (coreVisual == null) return;
+
+            Vector3 spineAxis = (coreNeck.position - coreSpineLow.position).normalized;
+            Vector3 back = -Vector3.ProjectOnPlane(transform.forward, spineAxis);
+            if (back.sqrMagnitude < 0.0001f) return;
+            coreVisual.position = coreSpine.position + back.normalized * (CoreBackOffset * transform.lossyScale.y);
         }
 
         private bool IsCoreHit(Collider hitCollider, Vector3? hitPoint, Vector3? attackerPos)

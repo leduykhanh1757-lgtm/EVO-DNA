@@ -320,6 +320,7 @@ namespace EvoDNA.Systems
                 if (fp != null)
                 {
                     CheckpointSnapshotManager.Instance.CaptureCheckpoint(data.checkpointLabel, data.playerPos, data.playerRot, showNotification: false);
+                    EvoDNA.Interaction.DoorController.ResyncPlayerPresence(fp);
                 }
 
                 if (AudioManager.HasInstance) AudioManager.Instance.PlayUiSaveGame();

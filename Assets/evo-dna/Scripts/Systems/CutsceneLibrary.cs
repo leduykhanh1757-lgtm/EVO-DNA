@@ -13,7 +13,7 @@ namespace EvoDNA.Systems
         [Header("Cutscene Mở Đầu (sau khi bấm Bắt đầu game)")]
         public VideoClip introCutscene;
 
-        [Header("Cutscene Kết Thúc (tùy chọn cho SB10 sau này)")]
+        [Header("Cutscene Kết Thúc (mở Cửa Thoát Hiểm sau khi hạ Subject Zero)")]
         public VideoClip endingCutscene;
     }
 }

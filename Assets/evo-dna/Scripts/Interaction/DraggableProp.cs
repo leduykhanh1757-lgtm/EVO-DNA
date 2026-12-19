@@ -265,6 +265,8 @@ namespace EvoDNA.Interaction
                 return;
             }
 
+            RefreshFloorFromHolder(force: true);
+
             float scale = GetWorldScale();
             Vector3 worldCenter = GetWorldCenter();
             centerToPivotOffset = transform.position - worldCenter;
@@ -352,8 +354,29 @@ namespace EvoDNA.Interaction
             }
         }
 
+        /// <summary>
+        /// Mặt sàn dự phòng lấy theo chân người đang cầm, vì đồ vật có thể được mang sang tầng khác
+        /// (trước đây giữ nguyên độ cao chỗ đặt ban đầu ở Tầng 1 nên ném ở Tầng hầm bị vỡ ngay trên tay).
+        /// </summary>
+        private void RefreshFloorFromHolder(bool force)
+        {
+            if (currentInteractor == null) return;
+
+            CharacterController cc = currentInteractor.GetComponent<CharacterController>();
+            if (cc == null || !cc.enabled)
+            {
+                if (force) defaultFloorY = currentInteractor.transform.position.y;
+                return;
+            }
+
+            // Đang nhảy / rơi thì giữ mặt sàn cũ
+            if (force || cc.isGrounded) defaultFloorY = cc.bounds.min.y;
+        }
+
         private void UpdateCarriedMovement()
         {
+            RefreshFloorFromHolder(force: false);
+
             float scale = GetWorldScale();
 
             // 1. Vị trí mong muốn theo hướng nhìn của Camera (nhìn lên sẽ nâng vật lên bàn/xe đẩy, nhìn xuống sẽ hạ thấp)
@@ -534,8 +557,9 @@ namespace EvoDNA.Interaction
 
             transform.position += step;
 
-            // Giới hạn thời gian bay hoặc khi chạm xuống dưới sàn mặc định
-            if (GetWorldCenter().y - propExtents.y <= defaultFloorY || throwTimer > 3.5f)
+            // Chạm sàn đã được SphereCast ở trên xử lý; đây chỉ là chốt an toàn khi vật lọt xuống dưới sàn
+            // (chừa 3m để ném từ bậc thang / chỗ cao xuống không bị vỡ giữa không trung)
+            if (GetWorldCenter().y - propExtents.y <= defaultFloorY - (3f * scale) || throwTimer > 3.5f)
             {
                 LandAfterThrow(GetWorldCenter(), scale);
             }
