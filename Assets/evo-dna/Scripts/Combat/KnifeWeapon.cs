@@ -236,11 +236,12 @@ namespace EvoDNA.Combat
                     return;
                 }
 
-                // Sprint 4: Đâm trúng Trùm Subject Zero (Trùm tự tính giáp / lõi và hiện thông báo)
+                // Sprint 4: Đâm trúng Trùm Subject Zero (Trùm tự tính giáp / lõi / đạn xuyên giáp và hiện thông báo)
                 SubjectZeroAI boss = hit.collider.GetComponentInParent<SubjectZeroAI>();
                 if (boss != null && !boss.IsDead)
                 {
-                    boss.ReceiveHit(stabDamage, hit.collider);
+                    bool armorPiercing = dnaSystem != null && dnaSystem.IsArmorPiercingActive;
+                    boss.ReceiveHit(stabDamage, hit.collider, hit.point, transform.position, armorPiercing);
                     AudioManager.Instance.PlayKnifeHitFlesh(hit.point);
                     currentDurability--;
                     RefreshWeaponHUD();

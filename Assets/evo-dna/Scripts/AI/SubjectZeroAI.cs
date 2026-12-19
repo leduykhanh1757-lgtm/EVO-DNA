@@ -41,16 +41,16 @@ namespace EvoDNA.AI
         public static event Action OnBossDefeated;
 
         [Header("Máu & Giai đoạn")]
-        [SerializeField] private float maxHealth = 400f;
+        [SerializeField] private float maxHealth = 260f;
         [SerializeField, Range(0.1f, 0.9f)] private float phase2HealthRatio = 0.5f;
-        [SerializeField] private float bodyArmorPhase1 = 0.1f;
-        [SerializeField] private float bodyArmorPhase2 = 0.25f;
-        [SerializeField] private float coreDamageMultiplier = 3f;
+        [SerializeField] private float bodyArmorPhase1 = 0.28f;
+        [SerializeField] private float bodyArmorPhase2 = 0.45f;
+        [SerializeField] private float coreDamageMultiplier = 3.5f;
 
         [Header("Phát hiện & Di chuyển")]
         [SerializeField] private float aggroRadius = 22f;
-        [SerializeField] private float chaseSpeed = 3.6f;
-        [SerializeField] private float chaseSpeedPhase2 = 4.6f;
+        [SerializeField] private float chaseSpeed = 3.2f;
+        [SerializeField] private float chaseSpeedPhase2 = 4.0f;
 
         [Header("Đi lang thang khắp Tầng hầm (khi chưa phát hiện người chơi)")]
         [Tooltip("Chỉ chọn điểm đến trên NavMesh cùng tầng với vị trí xuất hiện (lệch độ cao tối đa)")]
@@ -63,34 +63,34 @@ namespace EvoDNA.AI
 
         [Header("Đòn Vồ (Swipe)")]
         [SerializeField] private float swipeRange = 2.6f;
-        [SerializeField] private float swipeDamage = 35f;
+        [SerializeField] private float swipeDamage = 25f;
         [SerializeField] private float swipeKnockback = 2f;
         [SerializeField] private float swipeHitDelay = 0.45f;
         [SerializeField] private float swipeRecover = 1.2f;
 
         [Header("Húc (Charge) - Giai đoạn 2")]
-        [SerializeField] private float chargeDamage = 50f;
+        [SerializeField] private float chargeDamage = 35f;
         [SerializeField] private float chargeKnockdown = 1.5f;
         [SerializeField] private float chargeSpeed = 11f;
         [SerializeField] private float chargeMaxDistance = 14f;
         [SerializeField] private float chargeWindup = 0.8f;
-        [SerializeField] private float chargeCooldown = 7f;
+        [SerializeField] private float chargeCooldown = 9f;
         [SerializeField] private float chargeMinRange = 6f;
 
         [Header("Phun Axit - Giai đoạn 2")]
-        [SerializeField] private float acidDamage = 20f;
+        [SerializeField] private float acidDamage = 14f;
         [SerializeField] private float acidSpeed = 14f;
-        [SerializeField] private float acidCooldown = 5f;
+        [SerializeField] private float acidCooldown = 7f;
         [SerializeField] private float acidMinRange = 5f;
         [SerializeField] private float acidMaxRange = 16f;
 
         [Header("Đòn Kết Liễu - Giai đoạn 2")]
-        [SerializeField] private float finisherWarning = 1.5f;
+        [SerializeField] private float finisherWarning = 2.0f;
         [SerializeField] private float finisherRange = 3.5f;
         [SerializeField] private float finisherCooldown = 15f;
 
         [Header("Choáng")]
-        [SerializeField] private float defaultStunDuration = 5f;
+        [SerializeField] private float defaultStunDuration = 6.5f;
 
         public BossState State => state;
         public bool IsDead => state == BossState.Dead;
@@ -140,14 +140,38 @@ namespace EvoDNA.AI
         private GameObject coreObject;
         private Collider coreCollider;
         private Renderer coreRenderer;
+        private Renderer[] bodyRenderers;
+        private readonly RaycastHit[] floorHits = new RaycastHit[8];
+        private float deadFloorY;
+        private bool hasDeadFloorY;
 
         private void Awake()
         {
+            ApplyBalancedBossStats();
             agent = GetComponent<NavMeshAgent>();
             animator = GetComponentInChildren<Animator>();
             if (animator != null) animator.applyRootMotion = false;
             CaptureSpawn();
             BuildCore();
+            bodyRenderers = GetComponentsInChildren<Renderer>(true);
+        }
+
+        // Chuẩn hóa chỉ số cân bằng độ khó ngay cả khi Scene cũ đang serialize chỉ số Boss quá trâu
+        private void ApplyBalancedBossStats()
+        {
+            maxHealth = Mathf.Min(maxHealth, 260f);
+            bodyArmorPhase1 = Mathf.Max(bodyArmorPhase1, 0.28f);
+            bodyArmorPhase2 = Mathf.Max(bodyArmorPhase2, 0.45f);
+            coreDamageMultiplier = Mathf.Max(coreDamageMultiplier, 3.5f);
+            chaseSpeed = Mathf.Min(chaseSpeed, 3.2f);
+            chaseSpeedPhase2 = Mathf.Min(chaseSpeedPhase2, 4.0f);
+            swipeDamage = Mathf.Min(swipeDamage, 25f);
+            chargeDamage = Mathf.Min(chargeDamage, 35f);
+            acidDamage = Mathf.Min(acidDamage, 14f);
+            chargeCooldown = Mathf.Max(chargeCooldown, 9f);
+            acidCooldown = Mathf.Max(acidCooldown, 7f);
+            finisherWarning = Mathf.Max(finisherWarning, 2.0f);
+            defaultStunDuration = Mathf.Max(defaultStunDuration, 6.5f);
         }
 
         private void OnEnable()
@@ -186,6 +210,7 @@ namespace EvoDNA.AI
             hasLastKnownPlayerPos = false;
             lostSightTimer = 0f;
             bossEncounterStarted = false;
+            hasDeadFloorY = false;
 
             if (agent != null)
             {
@@ -700,7 +725,7 @@ namespace EvoDNA.AI
         public void ApplyStun(float duration = -1f)
         {
             if (state == BossState.Dead) return;
-            float d = duration > 0f ? duration : defaultStunDuration;
+            float d = duration > 0f ? Mathf.Max(duration, defaultStunDuration) : defaultStunDuration;
             stunEndTime = Mathf.Max(stunEndTime, Time.time + d);
 
             if (state == BossState.Dormant && AudioManager.HasInstance) AudioManager.Instance.SetBossMusic(true);
@@ -755,13 +780,26 @@ namespace EvoDNA.AI
 
 
         /// <summary>Nhận đòn từ vũ khí. Trả về sát thương thực nhận.</summary>
-        public float ReceiveHit(float damage, Collider hitCollider)
+        public float ReceiveHit(
+            float damage,
+            Collider hitCollider,
+            Vector3? hitPoint = null,
+            Vector3? attackerPos = null,
+            bool armorPiercing = false)
         {
             if (state == BossState.Dead || damage <= 0f) return 0f;
 
-            bool hitCore = hitCollider != null && hitCollider == coreCollider && IsCoreExposed;
+            bool hitCore = IsCoreHit(hitCollider, hitPoint, attackerPos);
             float armor = IsPhase2 ? bodyArmorPhase2 : bodyArmorPhase1;
-            float finalDamage = hitCore ? damage * coreDamageMultiplier : damage * armor;
+            float finalDamage;
+            if (armorPiercing)
+            {
+                finalDamage = hitCore ? damage * 4.5f : damage * 2.6f;
+            }
+            else
+            {
+                finalDamage = hitCore ? damage * coreDamageMultiplier : damage * armor;
+            }
 
             bool wasPhase2 = IsPhase2;
             currentHealth = Mathf.Max(0f, currentHealth - finalDamage);
@@ -782,9 +820,15 @@ namespace EvoDNA.AI
 
             if (EvoDNA.UI.GameHUDManager.HasInstance)
             {
-                string msg = hitCore
-                    ? $"TRÚNG LÕI KÝ SINH! (-{Mathf.RoundToInt(finalDamage)} HP)"
-                    : $"Giáp quá dày... (-{Mathf.RoundToInt(finalDamage)} HP) - Hãy làm choáng để lộ lõi đỏ!";
+                string msg;
+                if (armorPiercing && hitCore)
+                    msg = $"ĐẠN XUYÊN GIÁP TRÚNG LÕI KÝ SINH! (-{Mathf.RoundToInt(finalDamage)} HP)";
+                else if (armorPiercing)
+                    msg = $"ĐẠN XUYÊN GIÁP! (-{Mathf.RoundToInt(finalDamage)} HP)";
+                else if (hitCore)
+                    msg = $"TRÚNG LÕI KÝ SINH! (-{Mathf.RoundToInt(finalDamage)} HP)";
+                else
+                    msg = $"Giáp dày (-{Mathf.RoundToInt(finalDamage)} HP) - Nhắm lõi đỏ sau lưng hoặc hấp thụ Đạn Xuyên Giáp từ quái đệ!";
                 EvoDNA.UI.GameHUDManager.Instance.ShowNotification(msg, 1.8f);
             }
 
@@ -814,6 +858,19 @@ namespace EvoDNA.AI
             state = BossState.Dead;
             StopAgent();
             if (agent != null) agent.enabled = false;
+            hasDeadFloorY = TrySampleFloorY(transform.position, out deadFloorY);
+
+            if (bodyRenderers != null)
+            {
+                for (int i = 0; i < bodyRenderers.Length; i++)
+                {
+                    if (bodyRenderers[i] is SkinnedMeshRenderer smr)
+                    {
+                        smr.updateWhenOffscreen = true;
+                    }
+                }
+            }
+
             if (animator != null)
             {
                 animator.speed = 1f;
@@ -833,6 +890,85 @@ namespace EvoDNA.AI
                 EvoDNA.UI.GameHUDManager.Instance.ShowNotification("SUBJECT ZERO ĐÃ BỊ HẠ! Hãy tới Cửa Thoát Hiểm chính.", 4f);
             }
             OnBossDefeated?.Invoke();
+        }
+
+        private void LateUpdate()
+        {
+            if (state == BossState.Dead)
+            {
+                AlignDeadCorpseToFloor();
+            }
+        }
+
+        private void AlignDeadCorpseToFloor()
+        {
+            if (!hasDeadFloorY)
+            {
+                hasDeadFloorY = TrySampleFloorY(transform.position, out deadFloorY);
+                if (!hasDeadFloorY) return;
+            }
+
+            float lowestMeshY = float.MaxValue;
+            if (bodyRenderers != null)
+            {
+                for (int i = 0; i < bodyRenderers.Length; i++)
+                {
+                    Renderer r = bodyRenderers[i];
+                    if (r == null || !r.enabled || r == coreRenderer) continue;
+                    if (r.bounds.min.y < lowestMeshY)
+                    {
+                        lowestMeshY = r.bounds.min.y;
+                    }
+                }
+            }
+
+            Vector3 pos = transform.position;
+            if (lowestMeshY < float.MaxValue)
+            {
+                float targetBottomY = deadFloorY + 0.01f;
+                pos.y += (targetBottomY - lowestMeshY);
+            }
+            else
+            {
+                pos.y = deadFloorY;
+            }
+            transform.position = pos;
+        }
+
+        private bool TrySampleFloorY(Vector3 worldPos, out float floorY)
+        {
+            floorY = worldPos.y;
+            float scale = Mathf.Max(0.1f, transform.localScale.y);
+            Vector3 origin = worldPos + Vector3.up * (1.2f * scale);
+            float maxDist = 4.5f * scale;
+            int hitCount = Physics.RaycastNonAlloc(origin, Vector3.down, floorHits, maxDist, ~0, QueryTriggerInteraction.Ignore);
+
+            float bestY = float.MinValue;
+            bool found = false;
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit h = floorHits[i];
+                if (h.collider == null || h.transform == transform || h.transform.IsChildOf(transform)) continue;
+                if (h.normal.y < 0.5f) continue;
+                if (h.point.y > bestY)
+                {
+                    bestY = h.point.y;
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                floorY = bestY;
+                return true;
+            }
+
+            if (NavMesh.SamplePosition(worldPos, out NavMeshHit navHit, 2.5f * scale, NavMesh.AllAreas))
+            {
+                floorY = navHit.position.y;
+                return true;
+            }
+            return false;
         }
 
         // ---------------- Tiện ích ----------------
@@ -956,12 +1092,16 @@ namespace EvoDNA.AI
                 if (body != null) bodyRadius = body.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.z);
                 float worldSize = 0.45f * transform.lossyScale.y;
                 Vector3 axisPoint = new Vector3(transform.position.x, anchor.position.y, transform.position.z);
-                coreObject.transform.position = axisPoint - transform.forward * (bodyRadius + worldSize * 0.2f);
+                coreObject.transform.position = axisPoint - transform.forward * (bodyRadius + worldSize * 0.35f);
                 Vector3 ls = anchor.lossyScale;
                 coreObject.transform.localScale = new Vector3(worldSize / Mathf.Max(0.0001f, ls.x), worldSize / Mathf.Max(0.0001f, ls.y), worldSize / Mathf.Max(0.0001f, ls.z));
             }
 
             coreCollider = coreObject.GetComponent<Collider>();
+            if (coreCollider is SphereCollider coreSphere)
+            {
+                coreSphere.radius = 0.68f;
+            }
             coreRenderer = coreObject.GetComponent<Renderer>();
             if (coreRenderer != null)
             {
@@ -975,6 +1115,34 @@ namespace EvoDNA.AI
                 coreRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
             RefreshCoreVisual();
+        }
+
+        private bool IsCoreHit(Collider hitCollider, Vector3? hitPoint, Vector3? attackerPos)
+        {
+            if (!IsCoreExposed) return false;
+            if (hitCollider != null && hitCollider == coreCollider) return true;
+
+            float scale = Mathf.Max(0.5f, transform.localScale.y);
+            if (hitPoint.HasValue && coreObject != null)
+            {
+                if (Vector3.Distance(hitPoint.Value, coreObject.transform.position) <= 0.80f * scale)
+                {
+                    return true;
+                }
+            }
+
+            // Đứng phía sau lưng Boss khi lõi đỏ đang lộ -> luôn tính trúng lõi, tránh bị CapsuleCollider thân nuốt đạn
+            if (attackerPos.HasValue)
+            {
+                Vector3 toAttacker = attackerPos.Value - transform.position;
+                toAttacker.y = 0f;
+                if (toAttacker.sqrMagnitude > 0.01f && Vector3.Dot(transform.forward, toAttacker.normalized) < -0.15f)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void RefreshCoreVisual()

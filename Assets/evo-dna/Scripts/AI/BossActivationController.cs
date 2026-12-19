@@ -217,6 +217,7 @@ namespace EvoDNA.AI
             {
                 MonsterAI minion = minions[i];
                 if (minion == null) continue;
+                minion.SetAbilityRewardOverride(MonsterAbilityType.ArmorPiercingAmmo);
                 if (minion.gameObject.activeSelf != shouldBeActive) minion.gameObject.SetActive(shouldBeActive);
                 if (callNow && player != null) minion.AlertToPosition(player.transform.position);
             }

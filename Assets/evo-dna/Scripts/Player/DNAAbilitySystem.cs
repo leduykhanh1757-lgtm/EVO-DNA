@@ -30,29 +30,49 @@ namespace EvoDNA.Player
         [SerializeField] private float cloakDuration = 10.0f;
         [SerializeField] private float cloakCooldown = 20.0f;
 
+        [Header("Boss Minion Ability: Armor-Piercing Ammo")]
+        [SerializeField] private float armorPiercingDuration = 12.0f;
+        [SerializeField] private float armorPiercingCooldown = 22.0f;
+
         private FirstPersonController fpController;
         private PlayerHealth playerHealth;
         private float nextReadyTime;
         private float activeTotalCooldown = 15f;
         private bool isCloaked;
         private float cloakEndTime;
+        private bool isArmorPiercingActive;
+        private float armorPiercingEndTime;
         private bool hasTriggeredFirstParasiteSB5;
 
         public MonsterAbilityType CurrentAbility => currentAbility;
         public bool IsCloaked => isCloaked;
         public float CloakRemaining => isCloaked ? Mathf.Max(0f, cloakEndTime - Time.time) : 0f;
+        public bool IsArmorPiercingActive => isArmorPiercingActive && Time.time < armorPiercingEndTime;
+        public float ArmorPiercingRemaining => IsArmorPiercingActive ? Mathf.Max(0f, armorPiercingEndTime - Time.time) : 0f;
         public bool HasTriggeredFirstParasiteSB5 => hasTriggeredFirstParasiteSB5;
         public float CooldownRemaining => Mathf.Max(0f, nextReadyTime - Time.time);
 
         public void RestoreFromCheckpoint(MonsterAbilityType savedAbility, bool savedParasiteSB5)
         {
             EndCloak(notify: false);
+            isArmorPiercingActive = false;
+            armorPiercingEndTime = 0f;
             currentAbility = savedAbility;
             hasTriggeredFirstParasiteSB5 = savedParasiteSB5;
             nextReadyTime = 0f;
-            activeTotalCooldown = savedAbility == MonsterAbilityType.InfiltratorCloak ? cloakCooldown : dashCooldown;
+            activeTotalCooldown = GetAbilityCooldown(savedAbility);
             GameEvents.RaiseAbilityCopied(currentAbility);
             PushAbilityHUD();
+        }
+
+        private float GetAbilityCooldown(MonsterAbilityType ability)
+        {
+            switch (ability)
+            {
+                case MonsterAbilityType.InfiltratorCloak: return cloakCooldown;
+                case MonsterAbilityType.ArmorPiercingAmmo: return armorPiercingCooldown;
+                default: return dashCooldown;
+            }
         }
 
         public static string GetAbilityDisplayName(MonsterAbilityType ability)
@@ -61,6 +81,7 @@ namespace EvoDNA.Player
             {
                 case MonsterAbilityType.CrawlerDash: return "Lướt Nhanh (Dash)";
                 case MonsterAbilityType.InfiltratorCloak: return "Tàng Hình (Invisibility)";
+                case MonsterAbilityType.ArmorPiercingAmmo: return "Đạn Xuyên Giáp";
                 default: return "Chưa có năng lực";
             }
         }
@@ -93,6 +114,15 @@ namespace EvoDNA.Player
             if (isCloaked && Time.time >= cloakEndTime)
             {
                 EndCloak(notify: true);
+            }
+
+            if (isArmorPiercingActive && Time.time >= armorPiercingEndTime)
+            {
+                isArmorPiercingActive = false;
+                if (GameHUDManager.HasInstance)
+                {
+                    GameHUDManager.Instance.ShowNotification("Đã hết hiệu ứng Đạn Xuyên Giáp.", 1.5f);
+                }
             }
 
             PushAbilityHUD();
@@ -194,9 +224,11 @@ namespace EvoDNA.Player
         public void CopyAbility(MonsterAbilityType newAbility)
         {
             CancelCloakOnAction();
+            isArmorPiercingActive = false;
+            armorPiercingEndTime = 0f;
             currentAbility = newAbility;
             nextReadyTime = 0f;
-            activeTotalCooldown = newAbility == MonsterAbilityType.InfiltratorCloak ? cloakCooldown : dashCooldown;
+            activeTotalCooldown = GetAbilityCooldown(newAbility);
             GameEvents.RaiseAbilityCopied(currentAbility);
             PushAbilityHUD();
         }
@@ -248,6 +280,15 @@ namespace EvoDNA.Player
                 AudioManager.Instance.PlayDnaCloak();
                 GameHUDManager.Instance.ShowNotification($"Kích hoạt TÀNG HÌNH ({Mathf.RoundToInt(cloakDuration)} giây)! Lưu ý: Tấn công hoặc tương tác sẽ hủy tàng hình.", 2.4f);
             }
+            else if (currentAbility == MonsterAbilityType.ArmorPiercingAmmo)
+            {
+                activeTotalCooldown = armorPiercingCooldown;
+                isArmorPiercingActive = true;
+                armorPiercingEndTime = Time.time + armorPiercingDuration;
+                nextReadyTime = Time.time + armorPiercingCooldown;
+                AudioManager.Instance.PlayDnaDash();
+                GameHUDManager.Instance.ShowNotification($"Kích hoạt ĐẠN XUYÊN GIÁP ({Mathf.RoundToInt(armorPiercingDuration)} giây)! Bắn xuyên giáp Subject Zero gây sát thương cực lớn!", 2.8f);
+            }
 
             PushAbilityHUD();
         }
@@ -280,13 +321,16 @@ namespace EvoDNA.Player
             {
                 bool isDashActive = currentAbility == MonsterAbilityType.CrawlerDash &&
                                     fpController != null && fpController.IsDashActive;
+                bool apActive = IsArmorPiercingActive;
+                float activeRem = isCloaked ? CloakRemaining : (apActive ? ArmorPiercingRemaining : 0f);
                 GameHUDManager.Instance.UpdateAbilityHUD(
                     currentAbility,
                     CooldownRemaining,
                     activeTotalCooldown,
                     isCloaked,
                     isDashActive,
-                    CloakRemaining);
+                    activeRem,
+                    apActive);
             }
         }
     }

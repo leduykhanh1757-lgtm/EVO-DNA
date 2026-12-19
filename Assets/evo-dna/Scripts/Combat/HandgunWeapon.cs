@@ -326,8 +326,26 @@ namespace EvoDNA.Combat
 
             if (cameraTransform != null)
             {
+                bool armorPiercing = dnaSystem != null && dnaSystem.IsArmorPiercingActive;
                 Ray ray = new Ray(cameraTransform.position, cameraTransform.forward);
-                if (Physics.SphereCast(ray, 0.16f * scale, out RaycastHit hit, fireRange * scale, ~0, QueryTriggerInteraction.Ignore))
+                // Ưu tiên tia Raycast chính tâm trước để ngắm trúng chính xác Lõi Ký Sinh đỏ trên lưng Boss, sau đó mới fallback SphereCast
+                bool hasHit = Physics.Raycast(ray, out RaycastHit hit, fireRange * scale, ~0, QueryTriggerInteraction.Ignore);
+                if (!hasHit || (hit.collider.GetComponentInParent<SubjectZeroAI>() == null &&
+                                hit.collider.GetComponentInParent<MonsterAI>() == null &&
+                                hit.collider.GetComponentInParent<BossGasTrap>() == null &&
+                                hit.collider.GetComponentInParent<FuseBoxController>() == null))
+                {
+                    if (Physics.SphereCast(ray, 0.16f * scale, out RaycastHit sphereHit, fireRange * scale, ~0, QueryTriggerInteraction.Ignore))
+                    {
+                        if (!hasHit || sphereHit.distance <= hit.distance + 0.35f)
+                        {
+                            hit = sphereHit;
+                            hasHit = true;
+                        }
+                    }
+                }
+
+                if (hasHit)
                 {
                     FuseBoxController fuseBox = hit.collider.GetComponentInParent<FuseBoxController>();
                     if (fuseBox != null)
@@ -341,8 +359,8 @@ namespace EvoDNA.Combat
                     }
                     else if (hit.collider.GetComponentInParent<SubjectZeroAI>() is SubjectZeroAI boss)
                     {
-                        // Sprint 4: Trùm tự tính giáp / lõi và hiện thông báo
-                        boss.ReceiveHit(bulletDamage, hit.collider);
+                        // Sprint 4: Trùm tự tính giáp / lõi / đạn xuyên giáp và hiện thông báo
+                        boss.ReceiveHit(bulletDamage, hit.collider, hit.point, cameraTransform.position, armorPiercing);
                     }
                     else
                     {
@@ -350,9 +368,10 @@ namespace EvoDNA.Combat
                         if (monster != null && !monster.IsDead)
                         {
                             bool isBackstab = monster.IsUnawareOfPlayer && Vector3.Dot(monster.transform.forward, transform.forward) > 0.25f;
-                            float finalDamage = isBackstab ? bulletDamage * 2f : bulletDamage;
+                            float apMult = armorPiercing ? 2.0f : 1.0f;
+                            float finalDamage = (isBackstab ? bulletDamage * 2f : bulletDamage) * apMult;
                             monster.TakeDamage(finalDamage);
-                            string tag = isBackstab ? "ĐÁNH LÉN x2! " : string.Empty;
+                            string tag = armorPiercing ? "ĐẠN XUYÊN GIÁP! " : (isBackstab ? "ĐÁNH LÉN x2! " : string.Empty);
                             GameHUDManager.Instance.ShowNotification($"{tag}Bắn trúng quái! (-{Mathf.RoundToInt(finalDamage)} HP)", 1.8f);
                         }
                     }

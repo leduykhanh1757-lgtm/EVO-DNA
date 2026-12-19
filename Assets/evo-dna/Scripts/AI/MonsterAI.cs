@@ -130,6 +130,7 @@ namespace EvoDNA.AI
         private bool hasDeadFloorY;
         private Light dnaRedGlowLight;
         private AudioSource idleLoopSource;
+        private MonsterAbilityType abilityRewardOverride = MonsterAbilityType.None;
         private float initialCapsuleHeight = 1.8f;
         private float initialCapsuleRadius = 0.35f;
         private Vector3 initialCapsuleCenter = new Vector3(0f, 0.9f, 0f);
@@ -174,9 +175,23 @@ namespace EvoDNA.AI
         public bool IsDnaAbsorbed => isDnaAbsorbed;
         public bool IsUnawareOfPlayer => currentState == MonsterState.Patrol || currentState == MonsterState.Investigate;
         public bool CanBeAbsorbed => currentState == MonsterState.Dead && !isDnaAbsorbed;
-        public MonsterAbilityType AbilityReward => variant == MonsterVariant.Crawler_Floor1
-            ? MonsterAbilityType.CrawlerDash
-            : MonsterAbilityType.InfiltratorCloak;
+        public MonsterAbilityType AbilityReward
+        {
+            get
+            {
+                if (abilityRewardOverride != MonsterAbilityType.None) return abilityRewardOverride;
+                if (!triggersParasiteEvent && variant == MonsterVariant.Crawler_Floor1)
+                    return MonsterAbilityType.ArmorPiercingAmmo;
+                return variant == MonsterVariant.Crawler_Floor1
+                    ? MonsterAbilityType.CrawlerDash
+                    : MonsterAbilityType.InfiltratorCloak;
+            }
+        }
+
+        public void SetAbilityRewardOverride(MonsterAbilityType overrideAbility)
+        {
+            abilityRewardOverride = overrideAbility;
+        }
         public MonsterVariant Variant => variant;
 
         private void Awake()
@@ -2022,7 +2037,7 @@ namespace EvoDNA.AI
                 return string.Empty;
             }
 
-            string abilityName = variant == MonsterVariant.Crawler_Floor1 ? "Lướt Nhanh (Dash)" : "Tàng Hình (Invisibility)";
+            string abilityName = DNAAbilitySystem.GetAbilityDisplayName(AbilityReward);
             return $"[Giữ Chuột Trái 2s] Hấp thụ DNA: {abilityName}";
         }
 

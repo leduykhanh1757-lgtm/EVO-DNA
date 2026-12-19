@@ -7,7 +7,8 @@ namespace EvoDNA.Systems
     {
         None = 0,
         CrawlerDash = 1,
-        InfiltratorCloak = 2
+        InfiltratorCloak = 2,
+        ArmorPiercingAmmo = 3
     }
 
     public static class GameEvents

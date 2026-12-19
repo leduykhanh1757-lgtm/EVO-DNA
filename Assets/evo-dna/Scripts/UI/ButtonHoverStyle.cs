@@ -29,6 +29,19 @@ public class ButtonHoverStyle : MonoBehaviour,
         ApplyNormalStyle();
     }
 
+    private void OnEnable()
+    {
+        ApplyNormalStyle();
+    }
+
+    public void SetOriginalText(string newText)
+    {
+        originalText = newText ?? string.Empty;
+        ApplyNormalStyle();
+    }
+
+    public TMP_Text ButtonText => buttonText;
+
     public void OnPointerEnter(PointerEventData eventData)
     {
         if (buttonBackground != null && hoverSprite != null)

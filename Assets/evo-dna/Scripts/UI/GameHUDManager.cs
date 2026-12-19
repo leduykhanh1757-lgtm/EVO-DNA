@@ -571,7 +571,7 @@ namespace EvoDNA.UI
             }
         }
 
-        public void UpdateAbilityHUD(MonsterAbilityType ability, float cooldownRemaining, float totalCooldown, bool isCloaked, bool isDashActive = false, float activeRemaining = 0f)
+        public void UpdateAbilityHUD(MonsterAbilityType ability, float cooldownRemaining, float totalCooldown, bool isCloaked, bool isDashActive = false, float activeRemaining = 0f, bool isArmorPiercingActive = false)
         {
             if (abilityPanel == null || abilityStatusText == null || abilityIconImage == null) return;
 
@@ -586,23 +586,46 @@ namespace EvoDNA.UI
             abilityStatusText.gameObject.SetActive(true);
 
             bool isDash = ability == MonsterAbilityType.CrawlerDash;
-            Sprite targetSprite = isDash ? dashAbilityIconSprite : cloakAbilityIconSprite;
+            bool isArmorPiercing = ability == MonsterAbilityType.ArmorPiercingAmmo;
+            Sprite targetSprite;
+            float iconScale;
+            if (isArmorPiercing)
+            {
+                targetSprite = GetHotbarIcon(string.Empty, ItemCategory.Ammo) ?? dashAbilityIconSprite;
+                iconScale = 0.95f;
+            }
+            else if (isDash)
+            {
+                targetSprite = dashAbilityIconSprite;
+                iconScale = dashAbilityIconScale;
+            }
+            else
+            {
+                targetSprite = cloakAbilityIconSprite;
+                iconScale = cloakAbilityIconScale;
+            }
+
             if (targetSprite != null && abilityIconImage.sprite != targetSprite)
                 abilityIconImage.sprite = targetSprite;
 
-            float iconScale = isDash ? dashAbilityIconScale : cloakAbilityIconScale;
             abilityIconImage.rectTransform.localScale = Vector3.one * iconScale;
 
-            bool isOnCooldown = !isCloaked && cooldownRemaining > 0.05f;
-            Color iconColor = abilityIconImage.color;
-            byte targetAlpha = (byte)((isCloaked || isDashActive) ? 170 : (isOnCooldown ? 135 : 255));
-            if (Mathf.RoundToInt(iconColor.a * 255f) != targetAlpha)
-            {
-                iconColor.a = targetAlpha / 255f;
-                abilityIconImage.color = iconColor;
-            }
+            bool isEffectActive = isCloaked || isArmorPiercingActive;
+            bool isOnCooldown = !isEffectActive && cooldownRemaining > 0.05f;
+            byte targetAlpha = (byte)(isArmorPiercingActive ? 255 : ((isCloaked || isDashActive) ? 170 : (isOnCooldown ? 135 : 255)));
+            Color32 baseTint = isArmorPiercing
+                ? new Color32(255, 198, 72, targetAlpha)
+                : new Color32(255, 255, 255, targetAlpha);
+            abilityIconImage.color = baseTint;
 
-            if (isCloaked)
+            if (isArmorPiercingActive)
+            {
+                abilityStatusText.text = activeRemaining > 0.05f
+                    ? $"XUYÊN GIÁP: {Mathf.CeilToInt(activeRemaining)}s"
+                    : "ĐANG XUYÊN GIÁP";
+                abilityStatusText.color = new Color32(255, 198, 72, 255);
+            }
+            else if (isCloaked)
             {
                 abilityStatusText.text = activeRemaining > 0.05f
                     ? $"TÀNG HÌNH: {Mathf.CeilToInt(activeRemaining)}s"
@@ -617,7 +640,9 @@ namespace EvoDNA.UI
             else
             {
                 abilityStatusText.text = "SẴN SÀNG (X)";
-                abilityStatusText.color = new Color32(49, 255, 248, 255);
+                abilityStatusText.color = isArmorPiercing
+                    ? new Color32(255, 198, 72, 255)
+                    : new Color32(49, 255, 248, 255);
             }
         }
 
@@ -757,6 +782,50 @@ namespace EvoDNA.UI
                     });
                 }
             }
+
+            StripNonWorkingSettingsShortcutHints(sceneSettingsCanvas);
+        }
+
+        /// <summary>
+        /// Xóa chữ phím tắt [Tab], [R], [ENTER] trên các nút màn hình Cài đặt (người chơi click chuột trực tiếp).
+        /// </summary>
+        private static void StripNonWorkingSettingsShortcutHints(GameObject settingsCanvas)
+        {
+            if (settingsCanvas == null) return;
+
+            TMP_Text[] tmpTexts = settingsCanvas.GetComponentsInChildren<TMP_Text>(true);
+            for (int i = 0; i < tmpTexts.Length; i++)
+            {
+                TMP_Text t = tmpTexts[i];
+                if (t == null || string.IsNullOrEmpty(t.text)) continue;
+                string cleaned = CleanSettingsButtonShortcutText(t.text);
+                if (cleaned != t.text) t.text = cleaned;
+            }
+
+            Text[] legacyTexts = settingsCanvas.GetComponentsInChildren<Text>(true);
+            for (int i = 0; i < legacyTexts.Length; i++)
+            {
+                Text t = legacyTexts[i];
+                if (t == null || string.IsNullOrEmpty(t.text)) continue;
+                string cleaned = CleanSettingsButtonShortcutText(t.text);
+                if (cleaned != t.text) t.text = cleaned;
+            }
+            ButtonHoverStyle[] hoverStyles = settingsCanvas.GetComponentsInChildren<ButtonHoverStyle>(true);
+            for (int i = 0; i < hoverStyles.Length; i++)
+            {
+                ButtonHoverStyle style = hoverStyles[i];
+                if (style == null || style.ButtonText == null) continue;
+                string cleaned = CleanSettingsButtonShortcutText(style.ButtonText.text);
+                style.SetOriginalText(cleaned);
+            }
+        }
+
+        private static string CleanSettingsButtonShortcutText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return raw;
+            string s = raw;
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\s*\[(?:Tab|TAB|R|r|Enter|ENTER)\]\s*", " ");
+            return s.Trim();
         }
 
 
@@ -924,7 +993,11 @@ namespace EvoDNA.UI
             if (sceneSettingsCanvas != null)
             {
                 sceneSettingsCanvas.SetActive(showSettings);
-                if (showSettings) sceneSettingsCanvas.transform.SetAsLastSibling();
+                if (showSettings)
+                {
+                    StripNonWorkingSettingsShortcutHints(sceneSettingsCanvas);
+                    sceneSettingsCanvas.transform.SetAsLastSibling();
+                }
             }
 
             // Tắt SettingsScreen cũ dựng bằng code; chỉ dùng SettingsCanvas trong Scene.
@@ -4168,11 +4241,11 @@ namespace EvoDNA.UI
             }
 
             // Hai nút dưới cùng.
-            CreateSettingsActionButton(settingsRoot.transform, "[R] Khôi phục mặc định",
+            CreateSettingsActionButton(settingsRoot.transform, "Khôi phục mặc định",
                 new Vector2(-535f, 30f), new Vector2(380f, 76f),
                 () => { GameFlowManager.Instance.ResetSettingsToDefault(); RefreshSettingsPanel(GameFlowManager.Instance); },
                 false);
-            CreateSettingsActionButton(settingsRoot.transform, "[ENTER] Áp dụng",
+            CreateSettingsActionButton(settingsRoot.transform, "Áp dụng",
                 new Vector2(-185f, 30f), new Vector2(280f, 76f),
                 () => GameFlowManager.Instance.ApplyAndCloseSettings(), false);
 
