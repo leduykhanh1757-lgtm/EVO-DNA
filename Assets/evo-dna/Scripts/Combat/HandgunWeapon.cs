@@ -134,6 +134,12 @@ namespace EvoDNA.Combat
                 return;
             }
 
+            if (handgunPrefab == null)
+            {
+                WeaponLibrary library = WeaponLibrary.Load();
+                if (library != null) handgunPrefab = library.handgunPrefab;
+            }
+
 #if UNITY_EDITOR
             if (handgunPrefab == null)
             {

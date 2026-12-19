@@ -263,7 +263,7 @@ namespace EvoDNA.Systems
             IntroCutsceneController.Instance.PlayIntroThenWakeUp(CompleteIntroCutsceneAndEnterLab);
         }
 
-        /// <summary>Phát cutscene kết thúc game rồi quay về Main Menu. Trả về false nếu chưa gán video kết thúc.</summary>
+        /// <summary>Phát cutscene kết thúc game rồi hiện màn hình kết thúc (EndingCanvas). Trả về false nếu chưa gán video kết thúc.</summary>
         public bool TryPlayEndingCutscene()
         {
             if (currentState == GameFlowState.Cutscene || !IntroCutsceneController.HasEndingClip()) return false;
@@ -275,8 +275,37 @@ namespace EvoDNA.Systems
 
             GameHUDManager.Instance.CloseAllOverlayPopups();
             GameHUDManager.Instance.ShowFlowScreen(GameFlowState.Cutscene);
-            IntroCutsceneController.Instance.PlayEnding(ReturnToMainMenu);
+            IntroCutsceneController.Instance.PlayEnding(ShowEndingScreen);
             return true;
+        }
+
+        /// <summary>
+        /// Hiện EndingCanvas trong Scene sau video kết thúc; hai nút của nó đã được GameHUDManager gắn sẵn.
+        /// Scene không có EndingCanvas thì về thẳng Main Menu.
+        /// </summary>
+        private void ShowEndingScreen()
+        {
+            GameObject endingCanvas = null;
+            foreach (Canvas canvas in FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (canvas.name == "EndingCanvas")
+                {
+                    endingCanvas = canvas.gameObject;
+                    break;
+                }
+            }
+
+            if (endingCanvas == null)
+            {
+                ReturnToMainMenu();
+                return;
+            }
+
+            // Giữ trạng thái Cutscene: game vẫn đứng yên và HUD vẫn ẩn cho đến khi người chơi bấm nút.
+            endingCanvas.SetActive(true);
+            IntroCutsceneController.Instance.HideOverlay();
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
         }
 
         private void CompleteIntroCutsceneAndEnterLab()

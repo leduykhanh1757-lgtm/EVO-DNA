@@ -21,6 +21,13 @@ namespace EvoDNA.Systems
         private const float HoldToSkipDuration = 0.85f;
         private const float PrepareTimeoutSeconds = 4.5f;
 
+        // Bản web (WebGL) không phát được VideoClip, phải phát qua địa chỉ file.
+        // CutsceneWebBuildProcessor tự chép 2 video này vào StreamingAssets khi build web.
+        public const string WebVideoFolder = "Cutscenes";
+        public const string WebIntroFileName = "intro.mp4";
+        public const string WebEndingFileName = "ending.mp4";
+        private const float WebPrepareTimeoutSeconds = 20f; // phải tải video qua mạng nên chờ lâu hơn
+
         private static IntroCutsceneController instance;
 
         public static bool HasInstance => instance != null;
@@ -113,9 +120,27 @@ namespace EvoDNA.Systems
             activeCoroutine = StartCoroutine(IntroAndWakeUpRoutine(onComplete));
         }
 
+        private static bool IsWebBuild
+        {
+            get
+            {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                return true;
+#else
+                return false;
+#endif
+            }
+        }
+
+        private static string GetWebVideoUrl(string fileName)
+        {
+            return Application.streamingAssetsPath + "/" + WebVideoFolder + "/" + fileName;
+        }
+
         /// <summary>Trong CutsceneLibrary đã gán video kết thúc game hay chưa.</summary>
         public static bool HasEndingClip()
         {
+            if (IsWebBuild) return true;
             CutsceneLibrary lib = Resources.Load<CutsceneLibrary>(CutsceneLibraryResourcePath);
             return lib != null && lib.endingCutscene != null;
         }
@@ -131,6 +156,12 @@ namespace EvoDNA.Systems
                 StopCoroutine(activeCoroutine);
             }
             activeCoroutine = StartCoroutine(EndingRoutine(onComplete));
+        }
+
+        /// <summary>Tắt lớp nền đen còn giữ lại sau video kết thúc để lộ màn hình phía dưới.</summary>
+        public void HideOverlay()
+        {
+            if (canvasRoot != null) canvasRoot.SetActive(false);
         }
 
         private IEnumerator EndingRoutine(Action onComplete)
@@ -149,10 +180,17 @@ namespace EvoDNA.Systems
                 AudioManager.Instance.SetCutsceneAudioMuted(true);
             }
 
-            CutsceneLibrary lib = Resources.Load<CutsceneLibrary>(CutsceneLibraryResourcePath);
-            if (lib != null && lib.endingCutscene != null)
+            if (IsWebBuild)
             {
-                yield return PlayVideoPhaseCoroutine(lib.endingCutscene);
+                yield return PlayVideoPhaseCoroutine(null, GetWebVideoUrl(WebEndingFileName));
+            }
+            else
+            {
+                CutsceneLibrary lib = Resources.Load<CutsceneLibrary>(CutsceneLibraryResourcePath);
+                if (lib != null && lib.endingCutscene != null)
+                {
+                    yield return PlayVideoPhaseCoroutine(lib.endingCutscene);
+                }
             }
 
             CleanupVideoResources();
@@ -198,8 +236,12 @@ namespace EvoDNA.Systems
                 AudioManager.Instance.SetCutsceneAudioMuted(true);
             }
 
-            VideoClip clip = ResolveIntroClip();
-            if (clip != null)
+            VideoClip clip = IsWebBuild ? null : ResolveIntroClip();
+            if (IsWebBuild)
+            {
+                yield return PlayVideoPhaseCoroutine(null, GetWebVideoUrl(WebIntroFileName));
+            }
+            else if (clip != null)
             {
                 yield return PlayVideoPhaseCoroutine(clip);
             }
@@ -222,13 +264,15 @@ namespace EvoDNA.Systems
             onComplete?.Invoke();
         }
 
-        private IEnumerator PlayVideoPhaseCoroutine(VideoClip clip)
+        // Truyền clip khi chạy trong Editor / bản Windows, truyền webUrl (clip = null) khi chạy bản web.
+        private IEnumerator PlayVideoPhaseCoroutine(VideoClip clip, string webUrl = null)
         {
             videoFinishedFlag = false;
             videoErrorFlag = false;
 
-            int texW = clip.width > 0 ? (int)clip.width : 1920;
-            int texH = clip.height > 0 ? (int)clip.height : 1080;
+            bool useUrl = !string.IsNullOrEmpty(webUrl);
+            int texW = clip != null && clip.width > 0 ? (int)clip.width : 1920;
+            int texH = clip != null && clip.height > 0 ? (int)clip.height : 1080;
             texW = Mathf.Clamp(texW, 320, 3840);
             texH = Mathf.Clamp(texH, 180, 2160);
 
@@ -265,23 +309,43 @@ namespace EvoDNA.Systems
             }
 
             videoPlayer.Stop();
-            videoPlayer.source = VideoSource.VideoClip;
-            videoPlayer.clip = clip;
+            if (useUrl)
+            {
+                videoPlayer.source = VideoSource.Url;
+                videoPlayer.url = webUrl;
+            }
+            else
+            {
+                videoPlayer.source = VideoSource.VideoClip;
+                videoPlayer.clip = clip;
+            }
             videoPlayer.isLooping = false;
             videoPlayer.skipOnDrop = true;
             videoPlayer.timeUpdateMode = VideoTimeUpdateMode.UnscaledGameTime;
             videoPlayer.renderMode = VideoRenderMode.RenderTexture;
             videoPlayer.targetTexture = videoRenderTexture;
-            videoPlayer.audioOutputMode = VideoAudioOutputMode.AudioSource;
-            videoPlayer.EnableAudioTrack(0, true);
-            videoPlayer.SetTargetAudioSource(0, videoAudioSource);
+            if (useUrl)
+            {
+                // Trình duyệt chỉ hỗ trợ phát tiếng trực tiếp, không đi qua AudioSource
+                videoPlayer.audioOutputMode = VideoAudioOutputMode.Direct;
+                videoPlayer.controlledAudioTrackCount = 1;
+                videoPlayer.EnableAudioTrack(0, true);
+                videoPlayer.SetDirectAudioVolume(0, AudioListener.volume);
+            }
+            else
+            {
+                videoPlayer.audioOutputMode = VideoAudioOutputMode.AudioSource;
+                videoPlayer.EnableAudioTrack(0, true);
+                videoPlayer.SetTargetAudioSource(0, videoAudioSource);
+            }
 
             videoDisplay.texture = videoRenderTexture;
             videoAspectFitter.aspectRatio = texW / (float)texH;
 
             videoPlayer.Prepare();
             float prepareElapsed = 0f;
-            while (!videoPlayer.isPrepared && !videoErrorFlag && prepareElapsed < PrepareTimeoutSeconds)
+            float prepareTimeout = useUrl ? WebPrepareTimeoutSeconds : PrepareTimeoutSeconds;
+            while (!videoPlayer.isPrepared && !videoErrorFlag && prepareElapsed < prepareTimeout)
             {
                 prepareElapsed += Time.unscaledDeltaTime;
                 yield return null;
@@ -307,7 +371,7 @@ namespace EvoDNA.Systems
             float fadeOutDuration = 0.45f;
             float skipHoldTimer = 0f;
             bool userSkipped = false;
-            double clipLength = videoPlayer.length > 0.1 ? videoPlayer.length : clip.length;
+            double clipLength = videoPlayer.length > 0.1 ? videoPlayer.length : (clip != null ? clip.length : 0.0);
 
             while (!videoFinishedFlag && !videoErrorFlag)
             {
@@ -393,6 +457,10 @@ namespace EvoDNA.Systems
                 if (videoAudioSource != null)
                 {
                     videoAudioSource.volume = Mathf.Lerp(startVol, 0f, t);
+                }
+                if (useUrl)
+                {
+                    videoPlayer.SetDirectAudioVolume(0, Mathf.Lerp(AudioListener.volume, 0f, t));
                 }
                 yield return null;
             }

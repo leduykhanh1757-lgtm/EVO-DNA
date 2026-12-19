@@ -79,6 +79,12 @@ namespace EvoDNA.Combat
                 return;
             }
 
+            if (knifePrefab == null)
+            {
+                WeaponLibrary library = WeaponLibrary.Load();
+                if (library != null) knifePrefab = library.knifePrefab;
+            }
+
 #if UNITY_EDITOR
             if (knifePrefab == null)
             {
