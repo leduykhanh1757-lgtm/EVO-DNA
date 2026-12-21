@@ -865,6 +865,9 @@ namespace EvoDNA.AI
             StopAgent();
             if (agent != null) agent.enabled = false;
             hasDeadFloorY = TrySampleFloorY(transform.position, out deadFloorY);
+            corpseBoundsCorrection = 0f;
+            corpseCalibrateTimer = 0f;
+            corpseCalibrateUntil = Time.time + 4f;
 
             if (bodyRenderers != null)
             {
@@ -908,6 +911,10 @@ namespace EvoDNA.AI
             UpdateCoreVisual();
         }
 
+        private float corpseBoundsCorrection;
+        private float corpseCalibrateTimer;
+        private float corpseCalibrateUntil = -1f;
+
         private void AlignDeadCorpseToFloor()
         {
             if (!hasDeadFloorY)
@@ -917,17 +924,23 @@ namespace EvoDNA.AI
             }
 
             float lowestMeshY = float.MaxValue;
-            if (bodyRenderers != null)
+            if (CorpseFloorUtility.TryGetBoundsMinY(bodyRenderers, coreRenderer, out float boundsMinY))
             {
-                for (int i = 0; i < bodyRenderers.Length; i++)
+                // Trong lúc hoạt ảnh ngã đang chạy: định kỳ đo điểm thấp nhất thật của thân để bù sai lệch của khung bao,
+                // tránh xác boss bị lơ lửng phía trên sàn
+                if (Time.time <= corpseCalibrateUntil)
                 {
-                    Renderer r = bodyRenderers[i];
-                    if (r == null || !r.enabled || r == coreRenderer) continue;
-                    if (r.bounds.min.y < lowestMeshY)
+                    corpseCalibrateTimer -= Time.deltaTime;
+                    if (corpseCalibrateTimer <= 0f)
                     {
-                        lowestMeshY = r.bounds.min.y;
+                        corpseCalibrateTimer = 0.25f;
+                        if (CorpseFloorUtility.TryGetBodyBottomY(bodyRenderers, coreRenderer, out float realLowestY))
+                        {
+                            corpseBoundsCorrection = realLowestY - boundsMinY;
+                        }
                     }
                 }
+                lowestMeshY = boundsMinY + corpseBoundsCorrection;
             }
 
             Vector3 pos = transform.position;

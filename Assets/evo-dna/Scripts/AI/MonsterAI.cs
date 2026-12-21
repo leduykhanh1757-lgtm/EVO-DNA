@@ -110,7 +110,6 @@ namespace EvoDNA.AI
         private Vector3 witnessedHidingPos;
         [Header("Infiltrator Stealth & UV Cloak (GDD Sprint 3.1)")]
         [SerializeField] private float infiltratorCloakAlpha = 0.07f;
-        [SerializeField] private float infiltratorCctvAlpha = 0.48f;
         [SerializeField] private float infiltratorFadeSpeed = 4.5f;
         [SerializeField] private float uvRevealLingerSeconds = 0.65f;
         [SerializeField] private Color uvRevealEmissionColor = new Color(0.45f, 0.14f, 0.85f, 1f);
@@ -805,6 +804,17 @@ namespace EvoDNA.AI
             return floorY > float.MinValue;
         }
 
+        private float corpseBoundsCorrection;
+        private float corpseCalibrateTimer;
+        private float corpseCalibrateUntil = -1f;
+
+        private void BeginCorpseFloorCalibration(float seconds)
+        {
+            corpseBoundsCorrection = 0f;
+            corpseCalibrateTimer = 0f;
+            corpseCalibrateUntil = Time.time + seconds;
+        }
+
         private void AlignDeadCorpseToFloor(float scale)
         {
             if (!hasDeadFloorY)
@@ -814,17 +824,23 @@ namespace EvoDNA.AI
             }
 
             float lowestMeshY = float.MaxValue;
-            if (meshRenderers != null)
+            if (CorpseFloorUtility.TryGetBoundsMinY(meshRenderers, null, out float boundsMinY))
             {
-                for (int i = 0; i < meshRenderers.Length; i++)
+                // Trong lúc hoạt ảnh ngã đang chạy: định kỳ đo điểm thấp nhất thật của thân để bù sai lệch của khung bao,
+                // tránh xác quái bị lơ lửng phía trên sàn
+                if (Time.time <= corpseCalibrateUntil)
                 {
-                    Renderer r = meshRenderers[i];
-                    if (r == null || !r.enabled) continue;
-                    if (r.bounds.min.y < lowestMeshY)
+                    corpseCalibrateTimer -= Time.deltaTime;
+                    if (corpseCalibrateTimer <= 0f)
                     {
-                        lowestMeshY = r.bounds.min.y;
+                        corpseCalibrateTimer = 0.25f;
+                        if (CorpseFloorUtility.TryGetBodyBottomY(meshRenderers, null, out float realLowestY))
+                        {
+                            corpseBoundsCorrection = realLowestY - boundsMinY;
+                        }
                     }
                 }
+                lowestMeshY = boundsMinY + corpseBoundsCorrection;
             }
 
             Vector3 pos = transform.position;
@@ -1696,25 +1712,23 @@ namespace EvoDNA.AI
                 uvRevealLingerTimer = Mathf.Max(0f, uvRevealLingerTimer - Time.deltaTime);
             }
 
-            bool revealedByLight = isRevealedByUV || uvRevealLingerTimer > 0f;
+            // Quái lọt vào khung hình camera an ninh thì hiện rõ và phát sáng giống như đang bị đèn UV chiếu vào
+            bool revealedByCctv = SecurityCameraSystem.IsCctvRevealActive;
+            bool revealedByLight = isRevealedByUV || uvRevealLingerTimer > 0f || revealedByCctv;
             bool forceSolid = currentState == MonsterState.Attack || currentState == MonsterState.Dead;
-            bool viewingCctv = SecurityCameraSystem.IsViewingCCTV;
 
             float targetAlpha;
             if (revealedByLight || forceSolid)
             {
                 targetAlpha = 1f;
             }
-            else if (viewingCctv)
-            {
-                targetAlpha = infiltratorCctvAlpha;
-            }
             else
             {
                 targetAlpha = infiltratorCloakAlpha;
             }
 
-            float dt = currentState == MonsterState.Dead ? 1f : Mathf.Min(1f, Time.deltaTime * infiltratorFadeSpeed);
+            // Trên camera an ninh: đổi màu ngay lập tức, không hiện dần (tránh quái bị tối đen lúc mới chuyển camera)
+            float dt = currentState == MonsterState.Dead || revealedByCctv ? 1f : Mathf.Min(1f, Time.deltaTime * infiltratorFadeSpeed);
             currentInfiltratorAlpha = Mathf.MoveTowards(currentInfiltratorAlpha, targetAlpha, dt);
 
             bool uvGlow = revealedByLight && currentState != MonsterState.Dead;
@@ -1838,6 +1852,7 @@ namespace EvoDNA.AI
 
             float scale = Mathf.Max(0.1f, transform.localScale.y);
             hasDeadFloorY = TrySampleFloorY(transform.position, scale, out deadFloorY);
+            BeginCorpseFloorCalibration(4f);
 
             if (meshRenderers != null)
             {
@@ -1935,8 +1950,12 @@ namespace EvoDNA.AI
                     animator.speed = 1f;
                     animator.SetBool(IsDeadHash, false);
                     animator.SetFloat(SpeedHash, 0f);
-                    animator.Rebind();
-                    animator.Update(0f);
+                    // Quái đang tắt (ví dụ Bóng Ma chờ người chơi vào phòng bảo vệ) thì không gọi được Animator
+                    if (animator.isActiveAndEnabled)
+                    {
+                        animator.Rebind();
+                        animator.Update(0f);
+                    }
                 }
 
                 if (navAgent != null && !savedActive)
@@ -2001,8 +2020,9 @@ namespace EvoDNA.AI
 
                 float scale = Mathf.Max(0.1f, transform.localScale.y);
                 hasDeadFloorY = TrySampleFloorY(transform.position, scale, out deadFloorY);
+                BeginCorpseFloorCalibration(1.5f);
 
-                if (animator != null && savedActive)
+                if (animator != null && savedActive && animator.isActiveAndEnabled)
                 {
                     animator.speed = 1f;
                     animator.SetFloat(SpeedHash, 0f);

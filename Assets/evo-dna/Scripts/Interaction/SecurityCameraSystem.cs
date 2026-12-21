@@ -14,7 +14,7 @@ namespace EvoDNA.Interaction
     {
         public string cameraLabel;
         public Camera cameraComponent;
-        [Tooltip("Tâm vùng giám sát để đếm quái vật (để trống sẽ tự lấy vị trí Camera)")]
+        [Tooltip("Không còn dùng để đếm quái: camera giờ chỉ đếm quái nằm trong khung hình và không bị che khuất")]
         public Transform zoneCenter;
         public float detectionRadius;
     }
@@ -28,6 +28,8 @@ namespace EvoDNA.Interaction
     public class SecurityCameraSystem : MonoBehaviour
     {
         public static bool IsViewingCCTV { get; private set; }
+        /// <summary>True khi có quái nằm trong khung hình camera đang xem: quái tàng hình hiện rõ như bị chiếu UV.</summary>
+        public static bool IsCctvRevealActive { get; private set; }
         public static SecurityCameraSystem ActiveInstance { get; private set; }
         private static int lastCctvToggleFrame = -1;
 
@@ -35,6 +37,7 @@ namespace EvoDNA.Interaction
         private static void ResetStaticState()
         {
             IsViewingCCTV = false;
+            IsCctvRevealActive = false;
             ActiveInstance = null;
             lastCctvToggleFrame = -1;
         }
@@ -44,7 +47,12 @@ namespace EvoDNA.Interaction
         [SerializeField] private int renderTextureWidth = 960;
         [SerializeField] private int renderTextureHeight = 540;
         [SerializeField] private float defaultDetectionRadius = 18f;
-
+        [Tooltip("Quái nằm trong khung hình camera đủ số giây này thì mới báo động")]
+        [SerializeField] private float cctvAlertDelay = 1f;
+        private float alertStartTime = -1f;
+        private int visibleMonsterCount;
+        private bool isAlertActive;
+        private readonly Plane[] frustumPlanes = new Plane[6];
         private RenderTexture cctvTexture;
         private int currentCameraIndex;
         private float statusRefreshTimer;
@@ -117,6 +125,10 @@ namespace EvoDNA.Interaction
 
         private void DisableAllSecurityCameras()
         {
+            alertStartTime = -1f;
+            visibleMonsterCount = 0;
+            isAlertActive = false;
+            IsCctvRevealActive = false;
             if (cameras == null) return;
             for (int i = 0; i < cameras.Length; i++)
             {
@@ -266,11 +278,45 @@ namespace EvoDNA.Interaction
                 else if (kb.digit4Key.wasPressedThisFrame && CameraCount >= 4) SelectCamera(3);
             }
 
+            // Kiểm tra quái trong khung hình mỗi khung hình để quái hiện màu UV ngay khi lọt vào camera
+            RefreshCameraDetection();
+
             statusRefreshTimer -= Time.deltaTime;
             if (statusRefreshTimer <= 0f)
             {
                 statusRefreshTimer = 0.25f;
                 PushCctvStatusToHud();
+            }
+        }
+
+        /// <summary>
+        /// Chỉ đếm quái thật sự nằm trong khung hình camera đang xem (không bị tường che).
+        /// Quái lọt vào khung hình là hiện rõ màu như bị chiếu UV ngay;
+        /// ở trong khung hình liên tục đủ cctvAlertDelay giây thì báo động.
+        /// </summary>
+        private void RefreshCameraDetection()
+        {
+            if (cameras == null || currentCameraIndex >= cameras.Length)
+            {
+                visibleMonsterCount = 0;
+                isAlertActive = false;
+                alertStartTime = -1f;
+                IsCctvRevealActive = false;
+                return;
+            }
+
+            visibleMonsterCount = CountMonstersVisibleToCamera(cameras[currentCameraIndex]);
+            if (visibleMonsterCount > 0)
+            {
+                if (alertStartTime < 0f) alertStartTime = Time.time;
+                isAlertActive = Time.time - alertStartTime >= cctvAlertDelay;
+                IsCctvRevealActive = true;
+            }
+            else
+            {
+                alertStartTime = -1f;
+                isAlertActive = false;
+                IsCctvRevealActive = false;
             }
         }
 
@@ -281,20 +327,22 @@ namespace EvoDNA.Interaction
             SecurityCameraNode node = cameras[currentCameraIndex];
             string label = string.IsNullOrEmpty(node.cameraLabel) ? $"CAM-0{currentCameraIndex + 1}" : node.cameraLabel;
 
-            int nearbyCount = CountMonstersInCameraZone(node);
-            string statusLine = nearbyCount > 0
-                ? $"CẢNH BÁO SINH HỌC: PHÁT HIỆN {nearbyCount} THỰC THỂ DI CHUYỂN TRONG VÙNG QUÉT"
+            RefreshCameraDetection();
+
+            string statusLine = isAlertActive
+                ? $"CẢNH BÁO SINH HỌC: PHÁT HIỆN {visibleMonsterCount} THỰC THỂ DI CHUYỂN TRONG VÙNG QUÉT"
                 : "TRẠNG THÁI AN NINH: KHÔNG CÓ CHUYỂN ĐỘNG BẤT THƯỜNG";
 
-            GameHUDManager.Instance.UpdateCctvOverlayStatus(currentCameraIndex, label, statusLine, nearbyCount > 0);
+            GameHUDManager.Instance.UpdateCctvOverlayStatus(currentCameraIndex, label, statusLine, isAlertActive);
         }
 
-        private int CountMonstersInCameraZone(SecurityCameraNode node)
+        private int CountMonstersVisibleToCamera(SecurityCameraNode node)
         {
-            Transform origin = node.zoneCenter != null ? node.zoneCenter : (node.cameraComponent != null ? node.cameraComponent.transform : transform);
-            float radius = node.detectionRadius > 1f ? node.detectionRadius : defaultDetectionRadius;
-            float radiusSqr = radius * radius;
-            Vector3 center = origin.position;
+            Camera cam = node.cameraComponent;
+            if (cam == null) return 0;
+
+            GeometryUtility.CalculateFrustumPlanes(cam, frustumPlanes);
+            Vector3 camPos = cam.transform.position;
 
             int count = 0;
             for (int i = 0; i < cachedMonsters.Count; i++)
@@ -302,13 +350,27 @@ namespace EvoDNA.Interaction
                 MonsterAI m = cachedMonsters[i];
                 if (m == null || !m.isActiveAndEnabled || m.IsDead) continue;
 
-                Vector3 diff = m.transform.position - center;
-                if (Mathf.Abs(diff.y) <= 3.2f && diff.sqrMagnitude <= radiusSqr)
+                Collider body = m.GetComponent<Collider>();
+                Bounds b = body != null ? body.bounds : new Bounds(m.transform.position + Vector3.up, Vector3.one * 2f);
+                if (!GeometryUtility.TestPlanesAABB(frustumPlanes, b)) continue;
+
+                // Quái lọt vào khung hình: kiểm tra phần thân hoặc đầu không bị tường / vật cản che khuất
+                Vector3 head = new Vector3(b.center.x, b.max.y - 0.25f, b.center.z);
+                if (HasLineOfSight(camPos, b.center, m.transform) || HasLineOfSight(camPos, head, m.transform))
                 {
                     count++;
                 }
             }
             return count;
+        }
+
+        private static bool HasLineOfSight(Vector3 from, Vector3 to, Transform monster)
+        {
+            if (!Physics.Linecast(from, to, out RaycastHit hit, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                return true;
+            }
+            return hit.transform == monster || hit.transform.IsChildOf(monster);
         }
     }
 }
