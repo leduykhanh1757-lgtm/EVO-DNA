@@ -19,6 +19,9 @@ namespace EvoDNA.AI
     [RequireComponent(typeof(NavMeshAgent))]
     public class SubjectZeroAI : MonoBehaviour
     {
+        [Header("Death Sound")]
+        [SerializeField] private AudioClip deathSound;
+
         public enum BossState
         {
             Dormant = 0,
@@ -891,7 +894,10 @@ namespace EvoDNA.AI
 
             if (AudioManager.HasInstance)
             {
-                AudioManager.Instance.PlayMonsterDeath(transform.position);
+                if (deathSound != null)
+                {
+                    AudioManager.Instance.Play3D(deathSound, transform.position, 0.88f, 2.0f, 26f, 0.95f, 1.05f);
+                }
                 AudioManager.Instance.SetBossMusic(false);
             }
             if (EvoDNA.UI.GameHUDManager.HasInstance)

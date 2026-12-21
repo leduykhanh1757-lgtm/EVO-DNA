@@ -26,6 +26,9 @@ namespace EvoDNA.AI
     [RequireComponent(typeof(Animator))]
     public class MonsterAI : MonoBehaviour, IInteractable
     {
+        [Header("Death Sound")]
+        [SerializeField] private AudioClip deathSound;
+
         // Cached Animator Hashes & Shader Property IDs (Zero GC)
         private static readonly int SpeedHash = Animator.StringToHash("Speed");
         private static readonly int SwipeAttackHash = Animator.StringToHash("SwipeAttack");
@@ -1833,7 +1836,10 @@ namespace EvoDNA.AI
             stunTimer = 0f;
             currentState = MonsterState.Dead;
             if (idleLoopSource != null && idleLoopSource.isPlaying) idleLoopSource.Stop();
-            AudioManager.Instance.PlayMonsterDeath(transform.position);
+            if (AudioManager.HasInstance && deathSound != null)
+            {
+                AudioManager.Instance.Play3D(deathSound, transform.position, 0.88f, 2.0f, 26f, 0.95f, 1.05f);
+            }
             StopMovement();
 
             // Tắt NavMeshAgent khi chết để Agent không giữ/nâng lơ lửng xác quái và không cản đường

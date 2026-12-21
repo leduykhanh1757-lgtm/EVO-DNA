@@ -295,16 +295,13 @@ namespace EvoDNA.UI
         private GameObject sceneContinueButtonObj;
 
         // CĐ4 - Security CCTV Monitor Overlay (Sprint 3.2)
-        private const int MaxCctvButtons = 6;
+        private const int MaxCctvButtons = 3;
         private GameObject cctvOverlayRoot;
         private RawImage cctvFeedRawImage;
-        private Text cctvCamTitleText;
-        private Text cctvRecIndicatorText;
-        private Text cctvStatusBannerText;
-        private Image cctvStatusBannerBg;
-        private readonly GameObject[] cctvCamBtnObjs = new GameObject[MaxCctvButtons];
-        private readonly Image[] cctvCamBtnBgs = new Image[MaxCctvButtons];
-        private readonly Text[] cctvCamBtnLabels = new Text[MaxCctvButtons];
+        private TMP_Text cctvCamTitleText;
+        private TMP_Text cctvStatusBannerText;
+        private Button[] cctvSceneButtons = new Button[MaxCctvButtons];
+        private Button cctvSceneCloseButton;
         private Action<int> cctvOnSelectCamera;
         private Action cctvOnCloseRequested;
 
@@ -465,15 +462,6 @@ namespace EvoDNA.UI
                 }
             }
 
-            // Nhấp nháy chữ [REC] trên màn hình Camera CCTV (CĐ4)
-            if (cctvOverlayRoot != null && cctvOverlayRoot.activeSelf && cctvRecIndicatorText != null)
-            {
-                bool blink = Mathf.FloorToInt(Time.unscaledTime * 2f) % 2 == 0;
-                cctvRecIndicatorText.color = blink
-                    ? new Color(1.0f, 0.22f, 0.20f, 1f)
-                    : new Color(0.55f, 0.14f, 0.14f, 0.5f);
-            }
-
             // Fade-to-black ngắn cho sự kiện ký sinh SB5
             if (blackFadeTimer > 0f && blackFadeImage != null)
             {
@@ -510,7 +498,7 @@ namespace EvoDNA.UI
             {
                 // Giữ nguyên màu đỏ/gradient gốc của sprite, chỉ giảm độ sáng để nhấp nháy.
                 float pulse = 0.55f + Mathf.Sin(Time.unscaledTime * 7f) * 0.45f;
-                hpFillBar.color = new Color(pulse, pulse, pulse, 1f);
+                hpFillBar.color = new Color(pulse, pulse, pulse, 0.5f);
             }
 
             UpdateBatteryHUD();
@@ -526,7 +514,7 @@ namespace EvoDNA.UI
 
             // HP luôn dùng màu gốc của sprite blood (không tint xanh/cam).
             // Hiệu ứng nhấp nháy khi HP <= 30% được xử lý trong Update().
-            hpFillBar.color = Color.white;
+            hpFillBar.color = new Color(1f, 1f, 1f, 0.3f);
         }
 
         private void HandleStaminaChanged(float currentStamina, float maxStamina)
@@ -537,11 +525,11 @@ namespace EvoDNA.UI
 
             // Stamina: xanh khi >60%, cam khi >30%, đỏ khi <=30%.
             if (ratio > 0.60f)
-                staminaFillBar.color = new Color(0.13f, 0.77f, 0.37f, 1f); // #21C45E
+                staminaFillBar.color = new Color(0.13f, 0.77f, 0.37f, 0.1f); // #2c8e50
             else if (ratio > 0.30f)
-                staminaFillBar.color = new Color(0.96f, 0.62f, 0.04f, 1f); // #F59E0B
+                staminaFillBar.color = new Color(0.96f, 0.62f, 0.04f, 0.1f); // #c49036
             else
-                staminaFillBar.color = new Color(0.94f, 0.27f, 0.27f, 1f); // #EF4545
+                staminaFillBar.color = new Color(0.94f, 0.27f, 0.27f, 0.1f); // #a73232
         }
 
         private void UpdateDetectionEyeHUD()
@@ -613,7 +601,7 @@ namespace EvoDNA.UI
 
             bool isEffectActive = isCloaked || isArmorPiercingActive;
             bool isOnCooldown = !isEffectActive && cooldownRemaining > 0.05f;
-            byte targetAlpha = (byte)(isArmorPiercingActive ? 255 : ((isCloaked || isDashActive) ? 170 : (isOnCooldown ? 135 : 255)));
+            byte targetAlpha = (byte)(isArmorPiercingActive ? 150 : ((isCloaked || isDashActive) ? 100 : (isOnCooldown ? 50 : 150)));
             Color32 baseTint = isArmorPiercing
                 ? new Color32(255, 198, 72, targetAlpha)
                 : new Color32(255, 255, 255, targetAlpha);
@@ -1488,7 +1476,11 @@ namespace EvoDNA.UI
             Action<int> onSelectCamera,
             Action onCloseRequested)
         {
-            if (cctvOverlayRoot == null) return;
+            if (cctvOverlayRoot == null || cctvFeedRawImage == null)
+            {
+                Debug.LogError("[GameHUDManager] CCTV Scene UI chưa được bind đầy đủ. Kiểm tra CctvMonitorCanvas/LiveFeed.", this);
+                return;
+            }
 
             HideSubPopupsOnly();
             cctvOnSelectCamera = onSelectCamera;
@@ -1502,13 +1494,8 @@ namespace EvoDNA.UI
             int camCount = cameraLabels != null ? Mathf.Min(cameraLabels.Length, MaxCctvButtons) : 0;
             for (int i = 0; i < MaxCctvButtons; i++)
             {
-                if (cctvCamBtnObjs[i] == null) continue;
-                bool active = i < camCount;
-                cctvCamBtnObjs[i].SetActive(active);
-                if (active && cctvCamBtnLabels[i] != null)
-                {
-                    cctvCamBtnLabels[i].text = $"CAM-0{i + 1}";
-                }
+                if (cctvSceneButtons[i] != null)
+                    cctvSceneButtons[i].gameObject.SetActive(i < camCount);
             }
 
             cctvOverlayRoot.SetActive(true);
@@ -1529,21 +1516,7 @@ namespace EvoDNA.UI
                 cctvStatusBannerText.text = statusText;
                 cctvStatusBannerText.color = hasAlert
                     ? new Color(1.0f, 0.36f, 0.32f, 1f)
-                    : new Color(0.42f, 0.96f, 0.72f, 1f);
-            }
-            if (cctvStatusBannerBg != null)
-            {
-                cctvStatusBannerBg.color = hasAlert
-                    ? new Color(0.28f, 0.05f, 0.06f, 0.92f)
-                    : new Color(0.05f, 0.16f, 0.14f, 0.88f);
-            }
-
-            for (int i = 0; i < MaxCctvButtons; i++)
-            {
-                if (cctvCamBtnBgs[i] == null) continue;
-                cctvCamBtnBgs[i].color = (i == activeIndex)
-                    ? new Color(0.14f, 0.56f, 0.62f, 1f)
-                    : new Color(0.10f, 0.15f, 0.20f, 0.95f);
+                    : new Color32(0x7C, 0xE6, 0xD6, 0xFF);
             }
         }
 
@@ -2186,7 +2159,7 @@ namespace EvoDNA.UI
             BindSceneConfirmDialog();
             BuildHelpPopup();
             BuildPasscodePopup();
-            BuildCctvOverlay();
+            BindSceneCctvMonitorCanvas();
 
             // Gom toàn bộ HUD và popup gameplay vào một root riêng để ẩn hoàn toàn ở Main Menu/Settings.
             GroupGameplayHudElements();
@@ -4756,81 +4729,75 @@ namespace EvoDNA.UI
             return tex;
         }
 
-        private void BuildCctvOverlay()
+        private void BindSceneCctvMonitorCanvas()
         {
-            cctvOverlayRoot = CreateFullScreenOverlay("CctvMonitorOverlay", new Color(0.01f, 0.025f, 0.03f, 0.90f));
-
-            GameObject frame = CreatePanel("CctvFrame", cctvOverlayRoot.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1060f, 680f), new Color(0.03f, 0.06f, 0.08f, 0.98f));
-            AddPanelOutline(frame, new Color(0.22f, 0.80f, 0.76f, 0.90f), 2f);
-
-            GameObject header = CreatePanel("HeaderBar", frame.transform, new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(1036f, 44f), new Color(0.06f, 0.11f, 0.14f, 1f));
-            cctvRecIndicatorText = CreateText("RecLabel", header.transform, "[ REC ]  HỆ THỐNG GIÁM SÁT AN NINH TẦNG 2", 16, new Color(1.0f, 0.24f, 0.22f, 1f), TextAnchor.MiddleLeft);
-            RectTransform recRt = cctvRecIndicatorText.GetComponent<RectTransform>();
-            recRt.offsetMin = new Vector2(16f, 0f);
-            recRt.offsetMax = new Vector2(-380f, 0f);
-
-            cctvCamTitleText = CreateText("CamLabel", header.transform, "CAM-01", 16, new Color(0.70f, 0.96f, 0.94f, 1f), TextAnchor.MiddleRight);
-            RectTransform camRt = cctvCamTitleText.GetComponent<RectTransform>();
-            camRt.offsetMin = new Vector2(400f, 0f);
-            camRt.offsetMax = new Vector2(-16f, 0f);
-
-            GameObject screenBox = CreatePanel("FeedBox", frame.transform, new Vector2(0.5f, 1f), new Vector2(0f, -296f), new Vector2(960f, 466f), Color.black);
-            AddPanelOutline(screenBox, new Color(0.16f, 0.54f, 0.52f, 0.85f), 1.5f);
-
-            GameObject rawObj = new GameObject("LiveFeed", typeof(RectTransform), typeof(RawImage));
-            rawObj.transform.SetParent(screenBox.transform, false);
-            RectTransform rawRt = rawObj.GetComponent<RectTransform>();
-            rawRt.anchorMin = Vector2.zero;
-            rawRt.anchorMax = Vector2.one;
-            rawRt.offsetMin = new Vector2(2f, 2f);
-            rawRt.offsetMax = new Vector2(-2f, -2f);
-            cctvFeedRawImage = rawObj.GetComponent<RawImage>();
-            cctvFeedRawImage.color = new Color(0.88f, 1.0f, 0.94f, 1f);
-            cctvFeedRawImage.raycastTarget = false;
-
-            GameObject statusBar = CreatePanel("StatusBanner", frame.transform, new Vector2(0.5f, 1f), new Vector2(0f, -552f), new Vector2(960f, 36f), new Color(0.05f, 0.16f, 0.14f, 0.90f));
-            cctvStatusBannerBg = statusBar.GetComponent<Image>();
-            cctvStatusBannerBg.raycastTarget = false;
-            cctvStatusBannerText = CreateText("StatusText", statusBar.transform, "TRẠNG THÁI AN NINH: ĐANG QUÉT...", 15, new Color(0.42f, 0.96f, 0.72f, 1f), TextAnchor.MiddleCenter);
-
-            float startX = -390f;
-            for (int i = 0; i < MaxCctvButtons; i++)
+            Transform canvas = FindSceneTransformByName("CctvMonitorCanvas");
+            Transform monitor = canvas != null ? FindChildRecursive(canvas, "CCTV_Monitor") : null;
+            if (canvas == null || monitor == null)
             {
-                int idx = i;
-                GameObject btnObj = CreatePanel($"CamBtn_{i + 1}", frame.transform, new Vector2(0.5f, 0f), new Vector2(startX + i * 118f, 44f), new Vector2(106f, 42f), new Color(0.10f, 0.15f, 0.20f, 0.95f));
-                AddPanelOutline(btnObj, new Color(0.24f, 0.72f, 0.74f, 0.75f), 1.2f);
-                Button btn = btnObj.AddComponent<Button>();
-                ApplyButtonColorTint(btn, new Color(0.10f, 0.15f, 0.20f, 0.95f));
-                AttachUiHoverSound(btnObj);
-                btn.onClick.AddListener(() => cctvOnSelectCamera?.Invoke(idx));
-
-                cctvCamBtnObjs[i] = btnObj;
-                cctvCamBtnBgs[i] = btnObj.GetComponent<Image>();
-                cctvCamBtnLabels[i] = CreateText("Lbl", btnObj.transform, $"CAM-0{i + 1}", 14, Color.white, TextAnchor.MiddleCenter);
-                btnObj.SetActive(false);
+                Debug.LogError("[GameHUDManager] Không tìm thấy CctvMonitorCanvas/CCTV_Monitor trong Scene.", this);
+                return;
             }
 
-            GameObject exitBtnObj = CreatePanel("CctvExitBtn", frame.transform, new Vector2(1f, 0f), new Vector2(-132f, 44f), new Vector2(216f, 42f), new Color(0.42f, 0.14f, 0.16f, 1f));
-            AddPanelOutline(exitBtnObj, new Color(0.86f, 0.32f, 0.34f, 0.85f), 1.2f);
-            Button exitBtn = exitBtnObj.AddComponent<Button>();
-            ApplyButtonColorTint(exitBtn, new Color(0.42f, 0.14f, 0.16f, 1f));
-            AttachUiHoverSound(exitBtnObj);
-            exitBtn.onClick.AddListener(() =>
-            {
-                AudioManager.Instance.PlayUiClick();
-                if (cctvOnCloseRequested != null) cctvOnCloseRequested.Invoke();
-                else CloseCctvOverlay();
-            });
-            CreateText("Lbl", exitBtnObj.transform, "THOÁT CCTV [E / ESC]", 14, Color.white, TextAnchor.MiddleCenter);
+            cctvOverlayRoot = canvas.gameObject;
 
-            Text hint = CreateText("Hint", frame.transform, "Phím [A / D] hoặc [1-6] để chuyển góc Camera | Camera hồng ngoại soi được bóng mờ của Quái Tàng Hình", 13, new Color(0.62f, 0.78f, 0.82f, 0.9f), TextAnchor.MiddleCenter);
-            RectTransform hRt = hint.GetComponent<RectTransform>();
-            hRt.anchorMin = new Vector2(0f, 0f);
-            hRt.anchorMax = new Vector2(1f, 0f);
-            hRt.offsetMin = new Vector2(20f, 2f);
-            hRt.offsetMax = new Vector2(-20f, 22f);
+            Transform liveFeed = FindChildRecursive(monitor, "LiveFeed");
+            cctvFeedRawImage = liveFeed != null ? liveFeed.GetComponent<RawImage>() : null;
+
+            Transform cameraName = FindChildRecursive(monitor, "CameraNameText");
+            cctvCamTitleText = cameraName != null ? cameraName.GetComponent<TMP_Text>() : null;
+
+            Transform cameraStatus = FindChildRecursive(monitor, "CameraStatusText");
+            cctvStatusBannerText = cameraStatus != null ? cameraStatus.GetComponent<TMP_Text>() : null;
+            if (cctvStatusBannerText != null)
+                cctvStatusBannerText.color = new Color32(0x7C, 0xE6, 0xD6, 0xFF);
+
+            string[] buttonNames = { "CAM1_Button", "CAM2_Button", "CAM3_Button" };
+            for (int i = 0; i < MaxCctvButtons; i++)
+            {
+                Transform buttonTransform = FindChildRecursive(monitor, buttonNames[i]);
+                cctvSceneButtons[i] = buttonTransform != null ? buttonTransform.GetComponent<Button>() : null;
+                if (cctvSceneButtons[i] == null)
+                {
+                    Debug.LogWarning($"[GameHUDManager] Không tìm thấy Button component trên {buttonNames[i]}.", this);
+                    continue;
+                }
+
+                int cameraIndex = i;
+                cctvSceneButtons[i].onClick.RemoveListener(() => HandleSceneCctvCameraSelected(cameraIndex));
+                cctvSceneButtons[i].onClick.AddListener(() => HandleSceneCctvCameraSelected(cameraIndex));
+            }
+
+            Transform closeTransform = FindChildRecursive(monitor, "CloseButton");
+            cctvSceneCloseButton = closeTransform != null ? closeTransform.GetComponent<Button>() : null;
+            if (cctvSceneCloseButton != null)
+            {
+                cctvSceneCloseButton.onClick.AddListener(HandleSceneCctvCloseClicked);
+            }
+            else
+            {
+                Debug.LogWarning("[GameHUDManager] CloseButton chưa có Button component.", this);
+            }
+
+            if (cctvFeedRawImage == null)
+                Debug.LogError("[GameHUDManager] LiveFeed chưa có RawImage component.", this);
+            if (cctvCamTitleText == null)
+                Debug.LogWarning("[GameHUDManager] CameraNameText chưa có TextMeshProUGUI.", this);
+            if (cctvStatusBannerText == null)
+                Debug.LogWarning("[GameHUDManager] CameraStatusText chưa có TextMeshProUGUI.", this);
 
             cctvOverlayRoot.SetActive(false);
+        }
+
+        private void HandleSceneCctvCameraSelected(int index)
+        {
+            cctvOnSelectCamera?.Invoke(index);
+        }
+
+        private void HandleSceneCctvCloseClicked()
+        {
+            if (cctvOnCloseRequested != null) cctvOnCloseRequested.Invoke();
+            else CloseCctvOverlay();
         }
 
         private void BuildPasscodePopup()
