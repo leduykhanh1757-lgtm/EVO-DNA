@@ -79,6 +79,7 @@ namespace EvoDNA.AI
         private FirstPersonController playerController;
         private Transform playerTransform;
         private PlayerHealth playerHealth;
+        private DNAAbilitySystem playerAbility;
         private Renderer[] meshRenderers;
 
         private Transform leftFootBone;
@@ -261,6 +262,20 @@ namespace EvoDNA.AI
             {
                 playerTransform = playerController.transform;
                 playerHealth = playerController.GetComponent<PlayerHealth>();
+                playerAbility = playerController.GetComponent<DNAAbilitySystem>();
+            }
+
+            // Quái tắt sẵn trong Scene (ví dụ Bóng Ma) được tải lại từ khe lưu ở dạng xác TRƯỚC khi Start chạy:
+            // giữ nguyên xác (không bật lại NavMeshAgent, không dịch chuyển, không tàng hình lại).
+            if (currentState == MonsterState.Dead)
+            {
+                if (variant == MonsterVariant.Infiltrator_Floor2)
+                {
+                    InitializeInfiltratorMaterials();
+                    currentInfiltratorAlpha = 1f;
+                    ApplyInfiltratorVisuals(1f, false);
+                }
+                return;
             }
 
             float scale = Mathf.Max(0.5f, transform.localScale.y);
@@ -724,6 +739,10 @@ namespace EvoDNA.AI
 
             float scale = Mathf.Max(0.1f, transform.localScale.y);
 
+            // Cửa thang máy đóng lại (hoặc cửa/tường chắn giữa) khi quái đang vung móng: huỷ đòn ngay
+            // để móng không cào xuyên qua cửa.
+            CancelAttackIfBlocked(scale);
+
             if (canOpenUnlockedDoors)
             {
                 TryOpenNearbyUnlockedDoor(scale);
@@ -1006,7 +1025,7 @@ namespace EvoDNA.AI
                 return;
             }
 
-            if (playerTransform == null || isPlayerHidden || IsPlayerProtectedInElevator())
+            if (playerTransform == null || IsPlayerConcealed() || IsPlayerProtectedInElevator())
             {
                 sawPlayerHide = false;
                 lostSightTimer = 0f;
@@ -1089,7 +1108,7 @@ namespace EvoDNA.AI
 
         private void UpdateAttack(float scale)
         {
-            if (playerTransform == null || isPlayerHidden || IsPlayerProtectedInElevator() || !HasClearLineOfSightToPlayer(scale))
+            if (playerTransform == null || IsPlayerConcealed() || IsPlayerProtectedInElevator() || !HasClearLineOfSightToPlayer(scale))
             {
                 if (IsPlayerProtectedInElevator())
                 {
@@ -1133,13 +1152,70 @@ namespace EvoDNA.AI
             animator.SetTrigger(isJumpAttack ? JumpAttackHash : SwipeAttackHash);
             AudioManager.Instance.PlayMonsterAttack(transform.position);
 
-            if (playerHealth != null && !isPlayerHidden && !IsPlayerProtectedInElevator())
+            if (playerHealth != null && !IsPlayerConcealed() && !IsPlayerProtectedInElevator())
             {
                 playerHealth.TakeDamage(attackDamage);
                 if (variant == MonsterVariant.Infiltrator_Floor2 && EvoDNA.UI.GameHUDManager.HasInstance)
                 {
                     // GDD Sprint 3.1: Đòn cào của Infiltrator để lại vệt cào rõ trên màn hình trong 1 giây
                     EvoDNA.UI.GameHUDManager.Instance.ShowInfiltratorClawMarks(1.0f);
+                }
+            }
+        }
+
+        // Tên state đòn đánh và state đi bộ trong các Animator Controller của quái
+        private static readonly int[] AttackStateHashes =
+        {
+            Animator.StringToHash("SwipeAttack"),
+            Animator.StringToHash("JumpAttack"),
+            Animator.StringToHash("Mutant Swiping"),
+            Animator.StringToHash("Jump Attack")
+        };
+        private static readonly int[] LocomotionStateHashes =
+        {
+            Animator.StringToHash("Walk"),
+            Animator.StringToHash("Mutant Walking")
+        };
+
+        private static bool IsAttackState(int shortNameHash)
+        {
+            for (int i = 0; i < AttackStateHashes.Length; i++)
+            {
+                if (AttackStateHashes[i] == shortNameHash) return true;
+            }
+            return false;
+        }
+
+        private bool IsPlayingAttackAnimation()
+        {
+            if (animator == null || !animator.isActiveAndEnabled) return false;
+            if (IsAttackState(animator.GetCurrentAnimatorStateInfo(0).shortNameHash)) return true;
+            return animator.IsInTransition(0) && IsAttackState(animator.GetNextAnimatorStateInfo(0).shortNameHash);
+        }
+
+        private void CancelAttackIfBlocked(float scale)
+        {
+            if (!IsPlayingAttackAnimation()) return;
+            if (!IsPlayerProtectedInElevator() && !IsPlayerConcealed() && HasClearLineOfSightToPlayer(scale)) return;
+            CancelAttackAnimation();
+        }
+
+        private void CancelAttackAnimation()
+        {
+            if (animator == null || !animator.isActiveAndEnabled) return;
+
+            animator.ResetTrigger(SwipeAttackHash);
+            animator.ResetTrigger(JumpAttackHash);
+            animator.speed = 1f;
+
+            for (int i = 0; i < LocomotionStateHashes.Length; i++)
+            {
+                if (animator.HasState(0, LocomotionStateHashes[i]))
+                {
+                    // Chuyển ngay (không blend): khi quái đứng yên animator.speed chỉ còn 0.12
+                    // nên một đoạn blend sẽ làm móng đứng hình giữa chừng xuyên qua cửa.
+                    animator.Play(LocomotionStateHashes[i], 0, 0f);
+                    return;
                 }
             }
         }
@@ -1490,9 +1566,27 @@ namespace EvoDNA.AI
             return ElevatorController.IsPlayerSafeInsideElevator(playerTransform.position);
         }
 
+        private bool IsPlayerCloaked()
+        {
+            if (playerAbility == null && playerController != null)
+            {
+                playerAbility = playerController.GetComponent<DNAAbilitySystem>();
+            }
+            return playerAbility != null && playerAbility.IsCloaked;
+        }
+
+        // Kiểm tra trực tiếp mỗi lần (giống Trùm), không chỉ dựa vào sự kiện OnPlayerHiddenChanged:
+        // quái bị tắt/bật lại (đệ của Trùm) lúc người chơi bật Tàng Hình sẽ lỡ mất sự kiện đó.
+        private bool IsPlayerConcealed()
+        {
+            return isPlayerHidden ||
+                   IsPlayerCloaked() ||
+                   (playerController != null && playerController.IsHidden);
+        }
+
         private bool CanSeePlayer(float scale)
         {
-            if (playerTransform == null || isPlayerHidden || IsPlayerProtectedInElevator())
+            if (playerTransform == null || IsPlayerConcealed() || IsPlayerProtectedInElevator())
             {
                 return false;
             }
@@ -1600,6 +1694,12 @@ namespace EvoDNA.AI
             {
                 return;
             }
+            // Đang Tàng Hình: tiếng bước chân/đáp đất phát ra ngay chỗ người chơi không dẫn quái tới được
+            if (IsPlayerCloaked() && playerTransform != null &&
+                (noisePos - playerTransform.position).sqrMagnitude <= 1.5f * 1.5f)
+            {
+                return;
+            }
 
             float effectiveRadius = noiseRadius * hearingMultiplier;
             if ((noisePos - transform.position).sqrMagnitude <= effectiveRadius * effectiveRadius)
@@ -1618,7 +1718,7 @@ namespace EvoDNA.AI
             {
                 return;
             }
-            if (isPlayerHidden || IsPlayerProtectedInElevator()) return;
+            if (IsPlayerConcealed() || IsPlayerProtectedInElevator()) return;
 
             stateTimer = 0f;
             currentState = MonsterState.Investigate;
