@@ -41,7 +41,7 @@ namespace EvoDNA.AI
         public static event Action OnBossDefeated;
 
         [Header("Máu & Giai đoạn")]
-        [SerializeField] private float maxHealth = 260f;
+        [SerializeField] private float maxHealth = 500f;
         [SerializeField, Range(0.1f, 0.9f)] private float phase2HealthRatio = 0.5f;
         [SerializeField] private float bodyArmorPhase1 = 0.28f;
         [SerializeField] private float bodyArmorPhase2 = 0.45f;
@@ -165,7 +165,7 @@ namespace EvoDNA.AI
         // Chuẩn hóa chỉ số cân bằng độ khó ngay cả khi Scene cũ đang serialize chỉ số Boss quá trâu
         private void ApplyBalancedBossStats()
         {
-            maxHealth = Mathf.Min(maxHealth, 260f);
+            maxHealth = 500f;
             bodyArmorPhase1 = Mathf.Max(bodyArmorPhase1, 0.28f);
             bodyArmorPhase2 = Mathf.Max(bodyArmorPhase2, 0.45f);
             coreDamageMultiplier = Mathf.Max(coreDamageMultiplier, 3.5f);

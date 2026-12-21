@@ -31,6 +31,7 @@ namespace EvoDNA.Systems
         private static IntroCutsceneController instance;
 
         public static bool HasInstance => instance != null;
+        public static bool IsVideoPlaying => instance != null && instance.videoPlayer != null && instance.videoPlayer.isPlaying;
         public static bool IsPlayingIntro => instance != null && instance.isPlayingSequence;
 
         public static IntroCutsceneController Instance

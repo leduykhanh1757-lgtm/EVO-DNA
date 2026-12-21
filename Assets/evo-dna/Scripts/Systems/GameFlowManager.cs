@@ -29,6 +29,11 @@ namespace EvoDNA.Systems
         private const string PrefMouseSens = "EvoDNA_MouseSens";
         private const string PrefInvertY = "EvoDNA_InvertY";
         private const string PrefQuality = "EvoDNA_Quality";
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private const int DefaultQualityIndex = 0; // Mobile: mức PC quá nặng cho trình duyệt
+#else
+        private const int DefaultQualityIndex = 1; // PC
+#endif
         private const string PrefVSync = "EvoDNA_VSync";
         private const string PrefBrightness = "EvoDNA_Brightness";
         private const string PrefWindowMode = "EvoDNA_WindowMode";
@@ -481,12 +486,12 @@ namespace EvoDNA.Systems
             MasterVolume = 1.0f;
             MouseSensitivity = 0.15f;
             InvertMouseY = false;
-            QualityIndex = Mathf.Clamp(1, 0, Mathf.Max(0, QualitySettings.names.Length - 1));
+            QualityIndex = Mathf.Clamp(DefaultQualityIndex, 0, Mathf.Max(0, QualitySettings.names.Length - 1));
             VSyncEnabled = true;
             Brightness = 0.5f;
             SfxVolume = MusicVolume = DialogueVolume = 1f;
             WindowModeIndex = 0;
-            ResolutionIndex = 0;
+            ResolutionIndex = GetDefaultResolutionIndex();
             ShadowQualityIndex = 1;
 
             // Ưu tiên độ phân giải mặc định 1920 x 1080 nếu màn hình hỗ trợ.
@@ -530,7 +535,7 @@ namespace EvoDNA.Systems
             MasterVolume = PlayerPrefs.GetFloat(PrefMasterVolume, 1.0f);
             MouseSensitivity = PlayerPrefs.GetFloat(PrefMouseSens, 0.15f);
             InvertMouseY = PlayerPrefs.GetInt(PrefInvertY, 0) == 1;
-            int defaultQ = Mathf.Clamp(1, 0, Mathf.Max(0, QualitySettings.names.Length - 1));
+            int defaultQ = Mathf.Clamp(DefaultQualityIndex, 0, Mathf.Max(0, QualitySettings.names.Length - 1));
             QualityIndex = Mathf.Clamp(PlayerPrefs.GetInt(PrefQuality, defaultQ), 0, Mathf.Max(0, QualitySettings.names.Length - 1));
             VSyncEnabled = PlayerPrefs.GetInt(PrefVSync, 1) == 1;
             Brightness = PlayerPrefs.GetFloat(PrefBrightness, 0.5f);
@@ -538,7 +543,7 @@ namespace EvoDNA.Systems
             MusicVolume = PlayerPrefs.GetFloat(PrefMusicVolume, 1f);
             DialogueVolume = PlayerPrefs.GetFloat(PrefDialogueVolume, 1f);
             WindowModeIndex = PlayerPrefs.GetInt(PrefWindowMode, 0);
-            ResolutionIndex = PlayerPrefs.GetInt(PrefResolution, 0);
+            ResolutionIndex = PlayerPrefs.GetInt(PrefResolution, GetDefaultResolutionIndex());
             ShadowQualityIndex = Mathf.Clamp(PlayerPrefs.GetInt(PrefShadowQuality, 1), 0, 2);
         }
 
@@ -627,6 +632,24 @@ namespace EvoDNA.Systems
             if (list.Length == 0) return;
             ResolutionIndex = (ResolutionIndex + direction + list.Length) % list.Length;
             ApplyWindowMode(); GameHUDManager.Instance.RefreshSettingsPanel(this);
+        }
+
+        // Lần đầu mở game (chưa lưu cài đặt): ưu tiên 1920x1080, màn hình không hỗ trợ thì lấy độ phân giải lớn nhất.
+        // Không dùng phần tử 0 vì đó là mức thấp nhất (640x480), hình sẽ rất mờ.
+        private int GetDefaultResolutionIndex()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return 0;
+#else
+            Resolution[] list = GetAvailableResolutions();
+            int best = 0;
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (list[i].width == 1920 && list[i].height == 1080) return i;
+                if (list[i].width * list[i].height > list[best].width * list[best].height) best = i;
+            }
+            return best;
+#endif
         }
 
         private Resolution[] GetAvailableResolutions()
